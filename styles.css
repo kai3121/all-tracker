@@ -1,0 +1,3039 @@
+:root {
+  --bg-grouped: #F2F2F7;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #FFFFFF;
+  --bg-subtle: #EFEFF4;
+  --nav-bg: rgba(242, 242, 247, 0.86);
+  --tab-bg: rgba(249, 249, 251, 0.90);
+  --text-primary: #1C1C1E;
+  --text-secondary: #636366;
+  --text-tertiary: #8E8E93;
+  --separator: rgba(60, 60, 67, 0.16);
+  --border-strong: rgba(60, 60, 67, 0.24);
+
+  --accent: #007AFF;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --accent-border: rgba(0, 122, 255, 0.30);
+
+  --green: #248A3D;
+  --green-soft: rgba(52, 199, 89, 0.14);
+  --amber: #C96A00;
+  --amber-soft: rgba(255, 149, 0, 0.15);
+  --red: #D70015;
+  --red-soft: rgba(255, 59, 48, 0.12);
+  --purple: #6E40C9;
+  --purple-soft: rgba(175, 82, 222, 0.14);
+  --teal: #007180;
+  --teal-soft: rgba(48, 176, 199, 0.14);
+
+  --connector-color: #AEAEB2;
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.05);
+  --shadow-sheet: 0 -6px 28px rgba(0, 0, 0, 0.18);
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-grouped: #000000;
+    --bg-card: #1C1C1E;
+    --bg-elevated: #2C2C2E;
+    --bg-subtle: #2C2C2E;
+    --nav-bg: rgba(18, 18, 20, 0.86);
+    --tab-bg: rgba(24, 24, 26, 0.90);
+    --text-primary: #F2F2F7;
+    --text-secondary: #AEAEB2;
+    --text-tertiary: #8E8E93;
+    --separator: rgba(84, 84, 88, 0.50);
+    --border-strong: rgba(120, 120, 128, 0.42);
+
+    --accent: #0A84FF;
+    --accent-soft: rgba(10, 132, 255, 0.20);
+    --accent-border: rgba(10, 132, 255, 0.44);
+
+    --green: #30D158;
+    --green-soft: rgba(48, 209, 88, 0.18);
+    --amber: #FF9F0A;
+    --amber-soft: rgba(255, 159, 10, 0.20);
+    --red: #FF453A;
+    --red-soft: rgba(255, 69, 58, 0.20);
+    --purple: #BF5AF2;
+    --purple-soft: rgba(191, 90, 242, 0.20);
+    --teal: #64D2FF;
+    --teal-soft: rgba(100, 210, 255, 0.16);
+
+    --connector-color: #636366;
+    --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.4);
+  }
+}
+
+html[data-theme="dark"] {
+  --bg-grouped: #000000;
+  --bg-card: #1C1C1E;
+  --bg-elevated: #2C2C2E;
+  --bg-subtle: #2C2C2E;
+  --nav-bg: rgba(18, 18, 20, 0.86);
+  --tab-bg: rgba(24, 24, 26, 0.90);
+  --text-primary: #F2F2F7;
+  --text-secondary: #AEAEB2;
+  --text-tertiary: #8E8E93;
+  --separator: rgba(84, 84, 88, 0.50);
+  --border-strong: rgba(120, 120, 128, 0.42);
+
+  --accent: #0A84FF;
+  --accent-soft: rgba(10, 132, 255, 0.20);
+  --accent-border: rgba(10, 132, 255, 0.44);
+
+  --green: #30D158;
+  --green-soft: rgba(48, 209, 88, 0.18);
+  --amber: #FF9F0A;
+  --amber-soft: rgba(255, 159, 10, 0.20);
+  --red: #FF453A;
+  --red-soft: rgba(255, 69, 58, 0.20);
+  --purple: #BF5AF2;
+  --purple-soft: rgba(191, 90, 242, 0.20);
+  --teal: #64D2FF;
+  --teal-soft: rgba(100, 210, 255, 0.16);
+
+  --connector-color: #636366;
+  --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background: var(--bg-grouped);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 15px;
+  line-height: 1.42;
+  font-variant-numeric: tabular-nums;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.app-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 顶部导航栏 */
+.nav-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--nav-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 0.5px solid var(--separator);
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) calc(env(safe-area-inset-right, 0px) + 12px) 8px calc(env(safe-area-inset-left, 0px) + 12px);
+}
+
+.nav-inner {
+  max-width: 560px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  gap: 8px;
+}
+
+.nav-title {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  margin: 0;
+  text-align: center;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-side {
+  min-width: 68px;
+  display: flex;
+  align-items: center;
+}
+
+.nav-side.right {
+  justify-content: flex-end;
+}
+
+.nav-btn {
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 500;
+  padding: 6px 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 8px;
+}
+
+.nav-btn:active {
+  opacity: 0.6;
+}
+
+/* 主内容区 */
+.main-view {
+  flex: 1;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 10px calc(env(safe-area-inset-right, 0px) + 12px) calc(env(safe-area-inset-bottom, 0px) + 82px) calc(env(safe-area-inset-left, 0px) + 12px);
+}
+
+/* 底部标签栏 */
+.tab-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  background: var(--tab-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid var(--separator);
+  padding: 5px env(safe-area-inset-right, 0px) calc(env(safe-area-inset-bottom, 0px) + 4px) env(safe-area-inset-left, 0px);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.tab-bar.hidden {
+  display: none;
+}
+
+.tab-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 0;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.tab-item.active {
+  color: var(--accent);
+}
+
+.tab-icon {
+  width: 23px;
+  height: 23px;
+}
+
+/* iOS 分段控件 */
+.segmented-control {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--bg-subtle);
+  padding: 2px;
+  border-radius: 9px;
+  margin-bottom: 10px;
+}
+
+.seg-btn {
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  border-radius: 7px;
+  text-align: center;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.seg-btn.active {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10);
+}
+
+/* 首页 H5 今日/3天内提醒条 */
+.reminder-banner {
+  background: var(--bg-card);
+  border-radius: var(--radius-md);
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-card);
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+
+.reminder-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.reminder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.reminder-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--bg-grouped);
+  font-size: 13px;
+}
+
+.reminder-item:active {
+  opacity: 0.7;
+}
+
+.reminder-item.overdue {
+  background: var(--red-soft);
+}
+
+.reminder-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.reminder-patient {
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.reminder-item.overdue .reminder-patient {
+  color: var(--red);
+}
+
+.reminder-text {
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  line-height: 1.34;
+  word-break: break-word;
+}
+
+.reminder-due {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--amber);
+}
+
+.reminder-item.overdue .reminder-due {
+  color: var(--red);
+}
+
+/* 方案流程图（390pt 无横向滚动竖向布局） */
+.flowchart-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+}
+
+.flow-trunk-node {
+  width: 100%;
+}
+
+.flow-arrow-down {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  color: var(--connector-color);
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+}
+
+.flow-arrow-down::before {
+  content: '';
+  width: 1.5px;
+  height: 9px;
+  background: var(--connector-color);
+}
+
+.flow-arrow-down::after {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--connector-color);
+}
+
+/* 决策菱形区（是否随机） */
+.decision-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 1px 0 4px;
+}
+
+.decision-diamond-wrap {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.decision-diamond {
+  background: var(--bg-card);
+  border: 1.5px solid var(--amber);
+  color: var(--text-primary);
+  padding: 4px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-shadow: var(--shadow-card);
+  z-index: 2;
+}
+
+.decision-diamond .diamond-icon {
+  color: var(--amber);
+  font-size: 13px;
+}
+
+.branch-split-svg,
+.branch-merge-svg {
+  width: 100%;
+  height: 22px;
+  display: block;
+  overflow: visible;
+}
+
+/* 三列分支容器：左 2 列为随机组（A/B），右 1 列为非随机组 */
+.branch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 6px;
+  width: 100%;
+  align-items: stretch;
+}
+
+.branch-col-random {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: rgba(0, 122, 255, 0.035);
+  border: 1px dashed rgba(0, 122, 255, 0.22);
+  border-radius: 11px;
+  padding: 6px 5px;
+}
+
+.branch-col-nonrandom {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: rgba(48, 176, 199, 0.045);
+  border: 1px dashed rgba(48, 176, 199, 0.28);
+  border-radius: 11px;
+  padding: 6px 5px;
+}
+
+.branch-lane-header {
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  padding: 2px 4px;
+  border-radius: 5px;
+  margin-bottom: 5px;
+}
+
+.branch-lane-header.yes {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.branch-lane-header.no {
+  color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.ab-subgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ab-arm-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.arm-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--red);
+  margin-bottom: 3px;
+}
+
+/* 阶段节点卡片 */
+.stage-node {
+  background: var(--bg-card);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-md);
+  padding: 8px 9px;
+  box-shadow: var(--shadow-card);
+  transition: transform 0.1s ease, border-color 0.15s ease;
+  cursor: pointer;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.stage-node:active {
+  transform: scale(0.99);
+}
+
+.stage-node.has-patients {
+  border-color: var(--accent-border);
+}
+
+.flow-arrow-down.compact-arrow {
+  height: 10px;
+}
+
+.flow-arrow-down.compact-arrow::before {
+  height: 5px;
+}
+
+.stage-node.compact {
+  padding: 5px 5px;
+  flex: 0 0 auto;
+  gap: 3px;
+}
+
+.stage-node.compact .stage-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.stage-node.compact .stage-badges {
+  justify-content: flex-end;
+}
+
+.stage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.stage-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.stage-name {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+  line-height: 1.28;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.stage-node.compact .stage-name {
+  font-size: 11.5px;
+  line-height: 1.28;
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+
+.stage-tok {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.stage-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+/* H6 评估点明显标识（小旗） */
+.eval-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--amber);
+  background: var(--amber-soft);
+  padding: 1px 4px;
+  border-radius: 5px;
+  line-height: 1.3;
+}
+
+.stage-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+}
+
+.stage-count.non-zero {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+/* 节点内患者标签（缩写·床号） */
+.patient-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.patient-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 0.5px solid var(--accent-border);
+  max-width: 100%;
+  word-break: break-all;
+}
+
+.stage-node.compact .patient-chip {
+  font-size: 10.5px;
+  padding: 2px 4px;
+}
+
+.patient-chip.outpatient {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-color: var(--separator);
+}
+
+.patient-chip.more-chip {
+  background: var(--purple-soft);
+  color: var(--purple);
+  border-color: transparent;
+}
+
+/* 空状态引导卡片 */
+.empty-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  border: 0.5px solid var(--separator);
+  padding: 20px 16px;
+  text-align: center;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.empty-title {
+  font-size: 16px;
+  font-weight: 650;
+  margin: 0 0 6px;
+}
+
+.empty-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 0 0 14px;
+}
+
+.empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 通用按钮与徽章 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: opacity 0.15s ease;
+}
+
+.btn:active {
+  opacity: 0.7;
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.sw-update-bar {
+  display: block;
+  width: 100%;
+  background: var(--accent);
+  color: #FFFFFF;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 650;
+  padding: 8px 12px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.danger-zone-card {
+  margin-top: 18px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  border: 0.5px solid var(--separator);
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+.btn-xs {
+  padding: 3px 7px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+.btn-soft {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.btn-secondary {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.btn-danger {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.btn-danger-solid {
+  background: var(--red);
+  color: #FFFFFF;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge-inpatient {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.badge-outpatient {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.badge-archived {
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.badge-placeholder {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.badge-overdue {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+/* 患者详情页顶部卡片与折叠分区 */
+.hero-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 10px;
+}
+
+.hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.hero-initials {
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: 0.3px;
+}
+
+.hero-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.hero-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.hero-stat {
+  background: var(--bg-grouped);
+  padding: 8px 10px;
+  border-radius: 9px;
+}
+
+.hero-stat.full {
+  grid-column: 1 / -1;
+}
+
+.hero-stat-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+
+.hero-stat-val {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.hero-stat-val.overdue {
+  color: var(--red);
+}
+
+.action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* 折叠卡片组 */
+.section-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+
+.section-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.section-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.chevron {
+  transition: transform 0.18s ease;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.section-card.collapsed .chevron {
+  transform: rotate(-90deg);
+}
+
+.section-card.collapsed .section-body {
+  display: none;
+}
+
+.section-body {
+  padding: 0 14px 14px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.kv-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.kv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 0.5px solid var(--separator);
+  font-size: 14px;
+}
+
+.kv-row:last-child {
+  border-bottom: none;
+}
+
+.kv-label {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.kv-val {
+  font-weight: 500;
+  text-align: right;
+  word-break: break-word;
+}
+
+.sub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.record-item {
+  background: var(--bg-grouped);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.record-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.record-title {
+  font-weight: 600;
+}
+
+.record-meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.record-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* 化验表格（D3） */
+.lab-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 9px;
+  border: 0.5px solid var(--separator);
+}
+
+.lab-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.lab-table th,
+.lab-table td {
+  padding: 6px 5px;
+  text-align: center;
+  border-bottom: 0.5px solid var(--separator);
+  white-space: nowrap;
+}
+
+.lab-table th {
+  background: var(--bg-grouped);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.th-unit {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.lab-table tr:last-child td {
+  border-bottom: none;
+}
+
+.lab-abnormal {
+  color: var(--red);
+  font-weight: 750;
+  background: var(--red-soft);
+  border-radius: 4px;
+}
+
+.lab-warn {
+  color: var(--amber);
+  font-weight: 650;
+  background: var(--amber-soft);
+  border-radius: 4px;
+}
+
+/* 时间线（D6） */
+.timeline-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.timeline-item {
+  position: relative;
+  padding-left: 18px;
+  border-left: 2px solid var(--separator);
+}
+
+.timeline-item.active {
+  border-left-color: var(--accent);
+}
+
+.timeline-dot {
+  position: absolute;
+  left: -6px;
+  top: 3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--connector-color);
+  border: 2px solid var(--bg-card);
+}
+
+.timeline-item.active .timeline-dot {
+  background: var(--accent);
+}
+
+/* 日历视图（C1–C3） */
+.cal-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-card);
+  padding: 12px 10px;
+  margin-bottom: 12px;
+}
+
+.cal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.cal-month-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.cal-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.cal-day {
+  min-height: 44px;
+  border-radius: 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 2px;
+  gap: 3px;
+  font-size: 14px;
+}
+
+.cal-day.other-month {
+  opacity: 0.32;
+}
+
+.cal-day.today .cal-day-num {
+  color: var(--accent);
+  font-weight: 750;
+}
+
+.cal-day.selected {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+.cal-day.selected .cal-day-num {
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.cal-dots {
+  display: flex;
+  gap: 3px;
+  height: 5px;
+  align-items: center;
+}
+
+.cal-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.cal-dot.todo { background: #FF9500; }
+.cal-dot.overdue { background: #FF3B30; }
+.cal-dot.evaluation { background: #007AFF; }
+.cal-dot.stage_end { background: #AF52DE; }
+.cal-day.selected .cal-dot {
+  background: #FFFFFF;
+}
+
+.todo-check {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.todo-done-text {
+  text-decoration: line-through;
+  color: var(--text-tertiary);
+}
+
+/* 列表卡片（档案与设置） */
+.group-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 14px 4px 6px;
+}
+
+.group-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.list-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 0.5px solid var(--separator);
+  text-align: left;
+}
+
+.list-row:last-child {
+  border-bottom: none;
+}
+
+/* 底部弹出面板与模态框 */
+.overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background-color: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: backdropFade 0.18s ease;
+}
+
+.overlay-backdrop.center-dialog {
+  align-items: center;
+  padding: 20px;
+}
+
+.bottom-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 88dvh;
+  background-color: var(--bg-elevated);
+  opacity: 1;
+  border-radius: 18px 18px 0 0;
+  box-shadow: var(--shadow-sheet);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom, 12px);
+  animation: slideUp 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--separator);
+  margin: 8px auto 2px;
+  flex-shrink: 0;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px 10px;
+  border-bottom: 0.5px solid var(--separator);
+  flex-shrink: 0;
+}
+
+.sheet-title {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.sheet-body {
+  padding: 14px 16px 18px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dialog-box {
+  width: 100%;
+  max-width: 320px;
+  background: var(--bg-elevated);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--shadow-sheet);
+  text-align: center;
+}
+
+.dialog-content {
+  padding: 18px 16px 14px;
+}
+
+.dialog-title {
+  font-size: 16px;
+  font-weight: 650;
+  margin-bottom: 6px;
+}
+
+.dialog-msg {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+.dialog-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 0.5px solid var(--separator);
+}
+
+.dialog-btn {
+  padding: 12px 8px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.dialog-btn + .dialog-btn {
+  border-left: 0.5px solid var(--separator);
+}
+
+.dialog-btn.danger {
+  color: var(--red);
+  font-weight: 650;
+}
+
+/* 表单样式（E1、E2） */
+.form-group {
+  margin-bottom: 12px;
+}
+
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.form-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.form-label .req {
+  color: var(--red);
+  margin-left: 2px;
+}
+
+.form-input,
+.form-select,
+.form-textarea {
+  width: 100%;
+  background: var(--bg-grouped);
+  border: 1px solid var(--separator);
+  border-radius: 9px;
+  padding: 9px 11px;
+  font-size: 16px; /* >=16px 防止 iOS Safari 聚焦时自动放大页面 */
+  color: var(--text-primary);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.form-input:focus,
+.form-select:focus,
+.form-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.form-textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.form-hint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  margin-top: 3px;
+}
+
+.form-error {
+  color: var(--red);
+  font-size: 13px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--red-soft);
+}
+
+/* Toast 轻提示 */
+.toast-container {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+}
+
+.toast {
+  background: rgba(28, 28, 30, 0.92);
+  color: #FFFFFF;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  text-align: center;
+}
+
+/* v2.0 间期（6周期）/ 再诱导（3周）分栏子行 */
+.subcycle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.subcycle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: var(--bg-grouped);
+  min-height: 24px;
+}
+
+.subcycle-row.active-row {
+  background: rgba(0, 122, 255, 0.06);
+}
+
+.subcycle-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.subcycle-weeks {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  min-width: 44px;
+}
+
+.subcycle-drug {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.subcycle-drug.drug-dnr {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.subcycle-drug.drug-ven {
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+
+.subcycle-drug.drug-other {
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.subcycle-patients {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.subcycle-empty {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  padding-right: 2px;
+}
+
+/* v2.0 临床方案要点、警示条、速查表与月龄鞘注高亮 */
+.danger-alert-strip {
+  background: var(--red-soft);
+  border-left: 3.5px solid var(--red);
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+
+.danger-alert-strip strong {
+  color: var(--red);
+}
+
+.week-focus-box {
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent-border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+
+.kp-block {
+  margin-top: 8px;
+}
+
+.kp-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+
+.kp-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.kp-list li {
+  margin-bottom: 3px;
+}
+
+.precaution-item {
+  border-radius: 8px;
+  padding: 7px 9px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-grouped);
+}
+
+.precaution-item.prec-danger {
+  border-left-color: var(--red);
+  background: var(--red-soft);
+}
+
+.precaution-item.prec-warn {
+  border-left-color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.precaution-item.prec-info {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.prec-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.08);
+  margin-right: 3px;
+}
+
+.it-highlight-row td {
+  background: var(--green-soft);
+  color: var(--green);
+  font-weight: 700;
+}
+
+.ref-table-card {
+  background: var(--bg-grouped);
+  border-radius: 11px;
+  padding: 10px;
+  margin-bottom: 12px;
+}
+
+.ref-table-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.ref-data-table th,
+.ref-data-table td {
+  white-space: normal;
+  min-width: 64px;
+  text-align: left;
+  padding: 6px 7px;
+  vertical-align: top;
+  line-height: 1.35;
+}
+
+.ref-table-note {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  line-height: 1.38;
+}
+
+/* v2.0 详情页 D3 全分支治疗阶段与开始时间路径 */
+.branch-path-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.branch-stage-row {
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: var(--bg-grouped);
+  border: 1px solid transparent;
+}
+
+.branch-stage-row.is-current {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.branch-stage-row.is-upcoming {
+  opacity: 0.72;
+}
+
+.branch-stage-row.is-missing {
+  border: 1px dashed var(--amber);
+}
+
+.stage-date-range {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 5px;
+  row-gap: 2px;
+}
+
+.stage-date-range .date-sep {
+  color: var(--text-tertiary);
+}
+
+.nowrap-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes backdropFade {
+  from { background-color: rgba(0, 0, 0, 0); }
+  to { background-color: rgba(0, 0, 0, 0.42); }
+}
+
+@keyframes slideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+/* ==========================================================================
+   v3.0 临床查房完全版：红点备份提醒、患者查房一览卡、精简治疗主页与三大临床子页
+   ========================================================================== */
+
+/* N1 设置标签红点与 14 天备份提醒横幅 */
+.tab-red-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 1.5px var(--bg-card);
+}
+
+.backup-alert-banner {
+  background: var(--red-soft);
+  border: 1px solid rgba(255, 59, 48, 0.28);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* N2 患者页轻量搜索框 */
+.patient-filter-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.patient-filter-input {
+  width: 100%;
+  background: var(--bg-card);
+  border: 0.5px solid var(--separator);
+  border-radius: 10px;
+  padding: 8px 54px 8px 12px;
+  font-size: 16px;
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.patient-filter-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.patient-filter-clear {
+  position: absolute;
+  right: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 4px 6px;
+}
+
+/* N3 在院患者「查房一览卡」 */
+.ward-cards-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ward-round-card {
+  width: 100%;
+  text-align: left;
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 11px 13px;
+  box-shadow: var(--shadow-card);
+  border: 0.5px solid var(--separator);
+  transition: transform 0.1s ease, background-color 0.12s ease;
+}
+
+.ward-round-card:active {
+  transform: scale(0.992);
+  background: var(--bg-subtle);
+}
+
+.ward-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ward-bed-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ward-initials {
+  font-size: 16.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.ward-stage-line {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--accent);
+  margin-top: 5px;
+  line-height: 1.35;
+}
+
+.ward-stage-line.is-overdue {
+  color: var(--red);
+}
+
+.ward-labs-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.ward-lab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-grouped);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ward-lab-pill strong {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+.ward-lab-pill.is-warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.ward-lab-pill.is-warn strong {
+  color: var(--amber);
+}
+
+.ward-lab-pill.is-critical {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.ward-lab-pill.is-critical strong {
+  color: var(--red);
+}
+
+.ward-todos-box {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--separator);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ward-todo-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.ward-todo-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ward-todo-line.is-overdue .ward-todo-tag {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.ward-todo-line.is-overdue .ward-todo-text {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.ward-todo-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* P2 & P3 治疗主页卡片：本阶段笔记 + 患者小日历 */
+.hub-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 12px 13px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.hub-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.hub-card-title {
+  font-size: 14.5px;
+  font-weight: 750;
+}
+
+.stage-note-textarea {
+  min-height: 62px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.past-notes-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 0.5px solid var(--separator);
+  padding-top: 8px;
+}
+
+.past-note-item {
+  background: var(--bg-grouped);
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+
+.mini-cal-box {
+  background: var(--bg-grouped);
+  border-radius: 10px;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+
+.mini-cal-days {
+  gap: 3px;
+}
+
+.mini-cal-day {
+  min-height: 34px;
+  padding: 3px 1px;
+}
+
+/* P4 三大独立临床子页入口卡 */
+.subpage-nav-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.subpage-entry-card {
+  width: 100%;
+  text-align: left;
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-card);
+  border: 0.5px solid var(--separator);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: background-color 0.12s ease, transform 0.1s ease;
+}
+
+.subpage-entry-card:active {
+  background: var(--bg-subtle);
+  transform: scale(0.994);
+}
+
+.subpage-entry-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.subpage-entry-title {
+  font-size: 15px;
+  font-weight: 750;
+  color: var(--text-primary);
+}
+
+.subpage-entry-desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+.subpage-entry-arrow {
+  font-size: 20px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+/* M1–M5 子页 1：化疗方案用药表 */
+.cycle-pills-scroll {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.cycle-pills-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.cycle-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 650;
+  background: var(--bg-grouped);
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+}
+
+.cycle-pill.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.cycle-pill-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.cycle-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.chemo-basis-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-card);
+  border-left: 3.5px solid var(--accent);
+}
+
+.chemo-disclaimer-line {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 0.5px solid var(--separator);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.stale-hw-banner {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-left: 3.5px solid var(--amber);
+  border-radius: 10px;
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mtx-prev-banner {
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent-border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.mtx-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.chemo-items-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chemo-item-card {
+  background: var(--bg-card);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--separator);
+}
+
+.chemo-item-card.is-done {
+  background: var(--bg-subtle);
+  opacity: 0.86;
+}
+
+.chemo-item-card.is-triazole-warn {
+  border-color: var(--red);
+  box-shadow: 0 0 0 1px var(--red-soft);
+}
+
+.chemo-item-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.chemo-check-wrap {
+  padding-top: 2px;
+  cursor: pointer;
+}
+
+.chemo-drug-name {
+  font-size: 14.5px;
+  font-weight: 750;
+  color: var(--text-primary);
+}
+
+.chemo-dose-pill {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chemo-item-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--separator);
+}
+
+/* K1–K3 子页 2：并发症与相关治疗 */
+.tpl-bar-scroll {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.tpl-bar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.tpl-quick-chip {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--bg-grouped);
+  color: var(--text-primary);
+  border: 0.5px solid var(--separator);
+}
+
+.tpl-quick-chip.active,
+.tpl-quick-chip:active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.comp-detail-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 12px 13px;
+  box-shadow: var(--shadow-card);
+  border: 0.5px solid var(--separator);
+}
+
+.comp-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.comp-subblock {
+  padding: 8px 0;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.comp-subblock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+
+.comp-mini-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg-grouped);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+/* F1 子页 3：柔红霉素 (DNR) 累积剂量进度卡 */
+.dnr-progress-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 11px 13px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow-card);
+  border: 0.5px solid var(--separator);
+}
+
+.dnr-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-grouped);
+  overflow: hidden;
+  margin: 7px 0 6px;
+}
+
+.dnr-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--teal));
+  transition: width 0.25s ease;
+}
+
+.dnr-bar-fill.is-over {
+  background: var(--red);
+}
+
+
+/* ==========================================================================
+   v4.0 临床查房深度升级：二维粘性化疗矩阵、快捷点选胶囊、MRD %输入与趋势条、血象SVG折线图、按日笔记与日历筛选
+   ========================================================================== */
+
+:root {
+  --matrix-hdr-bg: #F5F7FA;
+  --matrix-sticky-bg: #FFFFFF;
+  --matrix-today-row-bg: #EBF5FF;
+  --matrix-today-sticky-bg: #E3F0FF;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --matrix-hdr-bg: #242428;
+    --matrix-sticky-bg: #1C1C1E;
+    --matrix-today-row-bg: #13283F;
+    --matrix-today-sticky-bg: #16304C;
+  }
+}
+
+:root[data-theme="dark"] {
+  --matrix-hdr-bg: #242428;
+  --matrix-sticky-bg: #1C1C1E;
+  --matrix-today-row-bg: #13283F;
+  --matrix-today-sticky-bg: #16304C;
+}
+
+/* 顶部摘要快捷按钮组（T1 更改阶段 + T5 复制摘要） */
+.hero-quick-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Q1 常见选项一键胶囊条 */
+.quick-opt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.quick-chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border: 1px solid var(--separator);
+  line-height: 1.3;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.quick-chip.active,
+.quick-chip:active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+  font-weight: 700;
+}
+
+/* Q2 MRD 固定 % 百分号组合输入框 */
+.mrd-pct-input-wrap {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--separator);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--bg-grouped);
+}
+
+.mrd-pct-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+
+.mrd-lt-btn {
+  padding: 0 13px;
+  font-size: 16px;
+  font-weight: 800;
+  background: var(--bg-card);
+  color: var(--text-tertiary);
+  border-right: 1px solid var(--separator);
+  flex-shrink: 0;
+}
+
+.mrd-lt-btn.active {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
+.mrd-num-input {
+  border: none !important;
+  border-radius: 0 !important;
+  flex: 1;
+  min-width: 0;
+  background: transparent !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.mrd-pct-suffix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 750;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border-left: 1px solid var(--separator);
+  flex-shrink: 0;
+}
+
+/* T2 按日阶段笔记流与已完成阶段档案入口 */
+.stage-notes-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stage-note-row {
+  background: var(--bg-grouped);
+  border-radius: 8px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--accent);
+}
+
+.stage-note-date {
+  font-size: 11.5px;
+  font-weight: 750;
+  color: var(--accent);
+}
+
+.stage-note-text {
+  font-size: 13px;
+  color: var(--text-primary);
+  margin-top: 2px;
+  line-height: 1.42;
+  white-space: pre-wrap;
+}
+
+.completed-archives-bar {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.archive-stage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.archive-stage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 700;
+  border: 0.5px solid rgba(52, 199, 89, 0.28);
+}
+
+.archive-stage-chip:active {
+  opacity: 0.8;
+}
+
+.arch-sec-block {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.arch-sec-title {
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.eval-row-done {
+  background: rgba(52, 199, 89, 0.05);
+}
+
+/* T3 纯原生内联 SVG ANC / PLT 迷你折线趋势图 */
+.svg-trend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.svg-spark-panel {
+  background: var(--bg-grouped);
+  border-radius: 9px;
+  padding: 6px 7px 4px;
+  border: 0.5px solid var(--separator);
+  min-width: 0;
+}
+
+.svg-spark-hdr {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.svg-spark-title {
+  font-size: 11.5px;
+  font-weight: 750;
+  color: var(--text-secondary);
+}
+
+.svg-spark-sub {
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+
+.svg-spark-latest {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.svg-spark-latest.is-danger {
+  color: var(--red);
+}
+
+.svg-spark-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+/* T3 MRD 转阴趋势条 */
+.mrd-trend-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 4px 1px 8px;
+  margin-bottom: 6px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.mrd-trend-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.mrd-trend-arrow {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.mrd-trend-node {
+  flex-shrink: 0;
+  min-width: 96px;
+  border-radius: 9px;
+  padding: 6px 8px;
+  background: var(--bg-grouped);
+  border: 1px solid var(--separator);
+}
+
+.mrd-trend-node.is-neg {
+  background: var(--green-soft);
+  border-color: rgba(52, 199, 89, 0.35);
+}
+
+.mrd-trend-node.is-trace,
+.mrd-trend-node.is-pos {
+  background: var(--amber-soft);
+  border-color: rgba(255, 149, 0, 0.4);
+}
+
+.mrd-trend-node.is-high {
+  background: var(--red-soft);
+  border-color: rgba(255, 59, 48, 0.42);
+}
+
+.mrd-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.mrd-node-tp {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.mrd-node-badge {
+  font-size: 9.5px;
+  font-weight: 750;
+  padding: 0.5px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.mrd-trend-node.is-neg .mrd-node-badge {
+  color: var(--green);
+}
+
+.mrd-trend-node.is-pos .mrd-node-badge,
+.mrd-trend-node.is-trace .mrd-node-badge {
+  color: var(--amber);
+}
+
+.mrd-trend-node.is-high .mrd-node-badge {
+  color: var(--red);
+}
+
+.mrd-node-val {
+  font-size: 11px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mrd-node-val strong {
+  color: var(--text-primary);
+}
+
+.mrd-node-date {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+
+/* X5 HD-MTX 校正 CCR 计算器 */
+.ccr-calc-box {
+  background: var(--bg-grouped);
+  border-radius: 9px;
+  padding: 9px 10px;
+}
+
+.ccr-result-banner {
+  margin-top: 7px;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  line-height: 1.38;
+}
+
+.ccr-result-banner.is-ok {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.ccr-result-banner.is-warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.ccr-result-banner.is-danger {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+/* X1–X4 二维粘性临床执行矩阵 */
+.matrix-toolbar-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  box-shadow: var(--shadow-card);
+  border: 0.5px solid var(--separator);
+}
+
+.matrix-toggle-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.matrix-toggle-days input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
+.matrix-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.matrix-scroll-wrap {
+  width: 100%;
+  max-width: 100%;
+  max-height: 66dvh;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-card);
+}
+
+.chemo-matrix-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+
+.chemo-matrix-table th,
+.chemo-matrix-table td {
+  border-right: 0.5px solid var(--separator);
+  border-bottom: 0.5px solid var(--separator);
+  box-sizing: border-box;
+}
+
+/* 粘性第 1 行：药名 + 标准剂量 */
+.matrix-head-r1 th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 58px;
+  min-height: 58px;
+  max-height: 58px;
+  background: var(--matrix-hdr-bg);
+  padding: 5px 7px;
+  vertical-align: top;
+  text-align: left;
+}
+
+/* 粘性第 2 行：实时计算实际剂量 */
+.matrix-head-r2 th {
+  position: sticky;
+  top: 58px;
+  z-index: 4;
+  background: var(--matrix-hdr-bg);
+  padding: 4px 7px;
+  text-align: left;
+  border-bottom: 1.5px solid var(--separator);
+}
+
+/* 粘性左列：日期 + D天 */
+.matrix-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  min-width: 88px;
+  max-width: 96px;
+  background: var(--matrix-sticky-bg);
+  border-right: 1.5px solid var(--separator) !important;
+}
+
+.matrix-corner-r1,
+.matrix-corner-r2 {
+  z-index: 6 !important;
+  background: var(--matrix-hdr-bg) !important;
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--text-secondary);
+  vertical-align: middle !important;
+}
+
+.matrix-col-hdr {
+  min-width: 112px;
+  max-width: 138px;
+}
+
+.matrix-col-hdr.is-triazole-col {
+  background: var(--red-soft);
+}
+
+.matrix-col-hdr-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.matrix-col-drug {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--text-primary);
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.matrix-col-edit-btn {
+  font-size: 11px;
+  color: var(--accent);
+  padding: 0 3px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.matrix-col-std {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.matrix-col-warn-tag {
+  font-size: 9.5px;
+  font-weight: 750;
+  color: var(--red);
+  margin-top: 1px;
+}
+
+.matrix-col-dose {
+  font-variant-numeric: tabular-nums;
+}
+
+.matrix-actual-dose-val {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.matrix-mini-lock {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--amber);
+  background: var(--amber-soft);
+  padding: 0.5px 4px;
+  border-radius: 4px;
+  margin-left: 3px;
+}
+
+/* 矩阵日期行与今日浅蓝高亮 */
+.matrix-row.is-today td {
+  background-color: var(--matrix-today-row-bg);
+}
+
+.matrix-date-cell {
+  padding: 6px 7px;
+  vertical-align: middle;
+}
+
+.matrix-date-cell.is-today {
+  background-color: var(--matrix-today-sticky-bg) !important;
+}
+
+.matrix-date-md {
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--text-primary);
+}
+
+.matrix-day-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-grouped);
+  padding: 0.5px 4px;
+  border-radius: 4px;
+}
+
+.matrix-today-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  background: var(--accent);
+  color: #FFFFFF;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.matrix-row-done-btn {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent-border);
+  padding: 1.5px 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.matrix-row-alldone {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.matrix-td {
+  padding: 4px 5px;
+  vertical-align: middle;
+  min-width: 112px;
+}
+
+.matrix-td.is-empty {
+  text-align: center;
+  padding: 2px;
+}
+
+.matrix-empty-add {
+  width: 100%;
+  min-height: 36px;
+  color: var(--text-tertiary);
+  opacity: 0.45;
+  font-size: 14px;
+  border-radius: 6px;
+}
+
+.matrix-empty-add:active {
+  background: var(--bg-grouped);
+  opacity: 1;
+}
+
+.matrix-cell-box {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: 8px;
+  border: 1px solid var(--separator);
+  background: var(--bg-grouped);
+  overflow: hidden;
+}
+
+.matrix-cell-box + .matrix-cell-box {
+  margin-top: 4px;
+}
+
+.matrix-cell-box.is-done {
+  background: var(--green-soft);
+  border-color: rgba(52, 199, 89, 0.38);
+}
+
+.matrix-cell-box.is-custom {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.matrix-cell-box.is-warn {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.matrix-cell-toggle {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.matrix-cell-toggle:active {
+  opacity: 0.72;
+}
+
+.matrix-cell-status {
+  font-size: 10.5px;
+  font-weight: 750;
+  color: var(--text-secondary);
+}
+
+.matrix-cell-box.is-done .matrix-cell-status {
+  color: var(--green);
+}
+
+.matrix-cell-dose {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.matrix-cell-tag {
+  display: inline-block;
+  width: fit-content;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.matrix-cell-note {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.matrix-cell-edit {
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  border-left: 0.5px solid var(--separator);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.matrix-cell-edit:active {
+  color: var(--accent);
+  background: rgba(0, 122, 255, 0.08);
+}
+
+/* G1 全局日历分类筛选条与化疗圆点 */
+.cal-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.cal-oral-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cal-oral-toggle input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
+.cal-dot.chemo {
+  background: #34C759;
+}
+
+/* G2 出院随访超期患者高亮行 */
+.outpatient-overdue-row {
+  border-left: 3.5px solid var(--red);
+  background: rgba(255, 59, 48, 0.035);
+}
