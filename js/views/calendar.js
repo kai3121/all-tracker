@@ -1,5 +1,4 @@
-// 全局随访与治疗日历视图（满足 v4.0 验收标准 C1–C3、G1）
-// 支持在治/仅在院切换 + 分类筛选（全部 / 化疗用药 / 评估点 / 待办）+ 含日常口服药开关 + 直接勾选完成化疗格与待办 + .ics 导出
+// 全局随访与治疗日历视图（v5.0：支持顶部「全部 / 中高危B / 低危B / T-ALL」方案过滤、方案徽章、分类筛选 + 含口服药开关 + 直接勾选完成化疗格与待办 + .ics 导出）
 import { nowISO } from '../constants.js';
 import { todayStr, collectAllCalendarEvents } from '../derive.js';
 import { openICSFile } from '../ics.js';
@@ -61,10 +60,15 @@ export function renderCalendarView(container, ctx) {
   const scope = ctx.uiState.calScope;
   const catFilter = ctx.uiState.calCategory;
   const includeOral = Boolean(ctx.uiState.calIncludeOral);
+  const protoFilter = ctx.uiState.listProtocolFilter || 'all';
+
+  const protoFilteredPatients = protoFilter === 'all'
+    ? ctx.derivedPatients
+    : ctx.derivedPatients.filter((dp) => dp.protocolId === protoFilter);
 
   const sourcePatients = scope === 'inpatient'
-    ? ctx.derivedPatients.filter((dp) => dp.status === 'inpatient')
-    : ctx.derivedPatients.filter((dp) => dp.status !== 'archived');
+    ? protoFilteredPatients.filter((dp) => dp.status === 'inpatient')
+    : protoFilteredPatients.filter((dp) => dp.status !== 'archived');
 
   const rawEventsByDate = collectAllCalendarEvents(sourcePatients, today, { includeOralChemo: includeOral });
   const cells = buildMonthGrid(year, month);
@@ -79,11 +83,10 @@ export function renderCalendarView(container, ctx) {
 
   container.innerHTML = `
     <div class="segmented-control" style="grid-template-columns: 1fr 1fr;margin-bottom:8px" role="tablist" aria-label="日历患者范围">
-      <button type="button" class="seg-btn ${scope === 'all' ? 'active' : ''}" data-cal-scope="all">全部在治患者</button>
-      <button type="button" class="seg-btn ${scope === 'inpatient' ? 'active' : ''}" data-cal-scope="inpatient">仅在院患者</button>
+      <button type="button" class="seg-btn ${scope === 'all' ? 'active' : ''}" data-cal-scope="all">全部在治患者 (${protoFilteredPatients.filter((x) => x.status !== 'archived').length})</button>
+      <button type="button" class="seg-btn ${scope === 'inpatient' ? 'active' : ''}" data-cal-scope="inpatient">仅在院患者 (${protoFilteredPatients.filter((x) => x.status === 'inpatient').length})</button>
     </div>
 
-    <!-- G1 顶部分类筛选（全部 / 化疗用药 / 评估点 / 待办）+ 含口服药开关 -->
     <div class="cal-filter-bar">
       <div class="quick-opt-chips" style="margin-bottom:0;flex:1">
         ${[
@@ -95,13 +98,12 @@ export function renderCalendarView(container, ctx) {
           <button type="button" class="quick-chip ${catFilter === k ? 'active' : ''}" data-cal-cat="${k}">${lbl}</button>
         `).join('')}
       </div>
-      <label class="cal-oral-toggle" title="默认仅显示静脉/肌注/鞘注化疗项，勾选后包含日常口服药（如DEX/6-MP/VEN）">
+      <label class="cal-oral-toggle" title="默认仅显示静脉/肌注/鞘注化疗项，勾选后包含日常口服药（如DEX/6-MP/VEN/Das）">
         <input type="checkbox" id="cal-include-oral-chk" ${includeOral ? 'checked' : ''}>
         <span>含口服药</span>
       </label>
     </div>
 
-    <!-- C1 月视图 -->
     <section class="cal-card" aria-label="月历">
       <div class="cal-toolbar">
         <div style="display:flex;align-items:center;gap:6px">
@@ -149,13 +151,12 @@ export function renderCalendarView(container, ctx) {
       </div>
     </section>
 
-    <!-- 当日事件列表（C1–C3、G1） -->
     <div class="group-title">${esc(selectedDate)} 事件列表（${dayEvents.length} 项）</div>
     ${dayEvents.length === 0
       ? `
         <div class="empty-card">
           <div class="empty-title" style="font-size:14.5px">当日无符合筛选条件的化疗、评估或待办</div>
-          <div class="empty-desc" style="margin-bottom:0">可切换上方分类筛选、开启「含口服药」，或点击带圆点的日期查看。</div>
+          <div class="empty-desc" style="margin-bottom:0">可切换上方方案/分类筛选、开启「含口服药」，或点击带圆点的日期查看。</div>
         </div>
       `
       : `
@@ -185,6 +186,7 @@ export function renderCalendarView(container, ctx) {
                 <div class="record-main">
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                     <span class="badge ${meta.cls}">${meta.text}</span>
+                    ${ev.protocolTabLabel ? `<span class="badge badge-outpatient" style="font-size:10px">${esc(ev.protocolTabLabel)}</span>` : ''}
                     <button type="button" style="color:var(--accent);font-weight:700;font-size:13.5px" data-cal-open-patient="${esc(ev.patientId)}">${esc(pBadge)} ›</button>
                     ${ev.overdue ? '<span class="badge badge-overdue">已超期</span>' : ''}
                   </div>
@@ -271,7 +273,7 @@ export function renderCalendarView(container, ctx) {
       const tid = chk.getAttribute('data-cal-toggle-todo');
       const dp = ctx.derivedPatients.find((x) => x.id === pid);
       if (!dp) return;
-      const next = structuredClone ? structuredClone(dp.patient) : JSON.parse(JSON.stringify(dp.patient));
+      const next = typeof structuredClone === 'function' ? structuredClone(dp.patient) : JSON.parse(JSON.stringify(dp.patient));
       const td = (next.todos || []).find((x) => x.id === tid);
       if (td) {
         td.done = chk.checked;
@@ -288,7 +290,7 @@ export function renderCalendarView(container, ctx) {
       const cellId = chk.getAttribute('data-cal-toggle-chemo');
       const dp = ctx.derivedPatients.find((x) => x.id === pid);
       if (!dp) return;
-      const next = structuredClone ? structuredClone(dp.patient) : JSON.parse(JSON.stringify(dp.patient));
+      const next = typeof structuredClone === 'function' ? structuredClone(dp.patient) : JSON.parse(JSON.stringify(dp.patient));
       const cp = (next.chemoPlans || []).find((x) => x.id === planId);
       const cell = (cp?.cells || []).find((x) => x.id === cellId);
       if (cell) {

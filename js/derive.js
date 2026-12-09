@@ -1,6 +1,14 @@
-// 派生字段计算、v1/v2/v3→v4 无损迁移、二维化疗执行矩阵、身高体重自动联动、顺延、CCR计算、阶段更改、评估跳过、阶段打包档案与日历/排序引擎（严格依据 docs/02_数据结构.md v4.0）
+// 派生字段计算、v1–v4→v5 无损迁移、三方案引擎、低危→中高危升级转入、二维化疗执行矩阵（含标准单量实时联动与 T-ALL VEN 5档）、阶段子周期评估过滤与日历/排序引擎（严格依据 docs/02_数据结构.md v5.0）
 import {
   PROTOCOL_VERSION,
+  IHR_PROTOCOL_ID,
+  LR_PROTOCOL_ID,
+  TALL_PROTOCOL_ID,
+  DEFAULT_PROTOCOL_ID,
+  PROTOCOL_META_BY_ID,
+  DEFAULT_MRD_TIMEPOINTS_BY_PROTOCOL,
+  DEFAULT_LR_UPGRADE_RULES,
+  TALL_VEN_TIERS,
   DNR_LIMIT_MG_M2,
   V1_STAGE_MIGRATION_MAP,
   IT_DOSE_TIERS,
@@ -14,6 +22,11 @@ import {
   genId,
   nowISO
 } from './constants.js';
+import {
+  ensurePatientV5Fields,
+  migrateProtocolOverridesToV5,
+  isValidV5ProtocolOverrides
+} from './db.js';
 
 const MS_PER_DAY = 86400000;
 
@@ -99,6 +112,74 @@ export function inferStageIdByDate(sortedSh, dateStr) {
   return best?.stageId || 'pvdl';
 }
 
+/**
+ * 判断传入对象是否为多方案字典 Map（{ [protocolId]: protocolObj }）
+ */
+export function isProtocolsMap(protocolsOrSingle) {
+  if (!protocolsOrSingle || typeof protocolsOrSingle !== 'object') return false;
+  if (Array.isArray(protocolsOrSingle.stages) || protocolsOrSingle.stagesById) return false;
+  return Boolean(
+    protocolsOrSingle[IHR_PROTOCOL_ID] ||
+    protocolsOrSingle[LR_PROTOCOL_ID] ||
+    protocolsOrSingle[TALL_PROTOCOL_ID]
+  );
+}
+
+/**
+ * 解析患者当前绑定的合并后 Protocol 对象
+ */
+export function getPatientProtocol(patient, protocolsOrSingle) {
+  if (!protocolsOrSingle) return null;
+  if (isProtocolsMap(protocolsOrSingle)) {
+    const pid = patient?.protocolId || DEFAULT_PROTOCOL_ID;
+    return protocolsOrSingle[pid]
+      || protocolsOrSingle[DEFAULT_PROTOCOL_ID]
+      || Object.values(protocolsOrSingle)[0]
+      || null;
+  }
+  return protocolsOrSingle;
+}
+
+/**
+ * 跨方案安全解析某个 stageId 的阶段定义（优先 shProtocolId -> patient.protocolId -> 遍历全部方案 -> 回退快照名）
+ */
+export function resolveStageMeta(stageId, shProtocolId = null, patient = null, protocolsOrSingle = null, fallbackName = null) {
+  if (!stageId) {
+    return { id: '', name: fallbackName || '未知阶段', short: fallbackName || '未知', durationDays: 0 };
+  }
+  if (isProtocolsMap(protocolsOrSingle)) {
+    if (shProtocolId && protocolsOrSingle[shProtocolId]?.stagesById?.[stageId]) {
+      return protocolsOrSingle[shProtocolId].stagesById[stageId];
+    }
+    const pPid = patient?.protocolId || DEFAULT_PROTOCOL_ID;
+    if (protocolsOrSingle[pPid]?.stagesById?.[stageId]) {
+      return protocolsOrSingle[pPid].stagesById[stageId];
+    }
+    for (const proto of Object.values(protocolsOrSingle)) {
+      if (proto?.stagesById?.[stageId]) {
+        return proto.stagesById[stageId];
+      }
+    }
+  } else if (protocolsOrSingle?.stagesById?.[stageId]) {
+    return protocolsOrSingle.stagesById[stageId];
+  } else if (Array.isArray(protocolsOrSingle?.stages)) {
+    const hit = protocolsOrSingle.stages.find((s) => s.id === stageId);
+    if (hit) return hit;
+  }
+  const name = fallbackName || stageId;
+  return { id: stageId, name, short: name, durationDays: 0 };
+}
+
+function inferProtocolIdForMigration(patient) {
+  if (patient?.protocolId && PROTOCOL_META_BY_ID[patient.protocolId]) {
+    return patient.protocolId;
+  }
+  const firstSid = String(patient?.stageHistory?.[0]?.stageId || '');
+  if (firstSid.startsWith('lr_')) return LR_PROTOCOL_ID;
+  if (firstSid.startsWith('t_')) return TALL_PROTOCOL_ID;
+  return DEFAULT_PROTOCOL_ID;
+}
+
 function inferComplicationCategory(rawText = '') {
   const s = String(rawText || '');
   if (/粒缺伴发热|\bFN\b/i.test(s)) return 'FN';
@@ -114,7 +195,7 @@ function inferComplicationCategory(rawText = '') {
 }
 
 /**
- * 判断某化疗药物模板/列是否为日常连续口服药（Pred / 口服或窗口DEX / 6-MP / 口服MTX / VEN），用于全局日历默认过滤（docs/02 v4.0 2.5 & 3）
+ * 判断某化疗药物模板/列是否为日常连续口服药（Pred / 口服或窗口DEX / 6-MP / 口服MTX / VEN / Dasatinib），用于全局日历默认过滤
  */
 export function isOralRoutineDrug(tplOrCol) {
   if (!tplOrCol) return false;
@@ -122,27 +203,31 @@ export function isOralRoutineDrug(tplOrCol) {
   const tag = String(tplOrCol.drugTag || '');
   const drug = String(tplOrCol.drug || '');
   const route = String(tplOrCol.route || '');
-  if (tag === '6MP' || tag === 'VEN') return true;
-  if (tag === 'VCR' || tag === 'DNR' || tag === 'IT' || tag === 'BLINA' || tag === 'HDMTX' || tag === 'PEGASP') {
+  if (tag === '6MP' || tag === 'VEN' || tag === 'DAS') return true;
+  if (tag === 'VCR' || tag === 'DNR' || tag === 'IT' || tag === 'BLINA' || tag === 'HDMTX' || tag === 'PEGASP' || tag === 'HHT') {
     return false;
   }
   if (/泼尼松|\bPred\b/i.test(drug)) return true;
   if (/地塞米松|\bDEX\b/i.test(drug) && !/预处理|静注/.test(route)) return true;
+  if (/达沙替尼|\bDasatinib\b|\bDas\b/i.test(drug)) return true;
   if (/甲氨蝶呤|\bMTX\b/i.test(drug) && /口服/.test(route)) return true;
   if (/口服/.test(route) && !/静滴|静注|静推|肌注|皮下|鞘内|输注/.test(route)) return true;
   return false;
 }
 
 /**
- * MRD 字符串与数值解析（支持纯数字自动补 %、<0.01% / <0.0001% 检出限下标记，docs/02 v4.0 2.3）
+ * MRD 字符串与数值解析（支持纯数字自动补 %、<0.01% / <0.0001% / 10^-6 检出限下标记）
  */
 export function parseMrdNumeric(rawInput, forceBelowLimit = null) {
   const s = String(rawInput ?? '').trim();
   if (!s) {
     return { value: '', belowLimit: Boolean(forceBelowLimit), numericPct: null };
   }
-  if (/^(?:阴性|neg|negative)$/i.test(s)) {
+  if (/^(?:阴性|neg|negative|未检出)$/i.test(s)) {
     return { value: '阴性', belowLimit: true, numericPct: 0 };
+  }
+  if (/^[<＜]?\s*10\s*(?:\^|-|⁻)\s*6$/i.test(s) || /<\s*10⁻⁶/.test(s)) {
+    return { value: '<0.0001%', belowLimit: true, numericPct: 0.0001 };
   }
   const ltMatch = /^[<＜]\s*([0-9]*\.?[0-9]+)\s*%?$/.exec(s);
   if (ltMatch) {
@@ -164,17 +249,14 @@ export function parseMrdNumeric(rawInput, forceBelowLimit = null) {
     };
   }
   return {
-    value: s.endsWith('%') ? s : s,
+    value: s,
     belowLimit: Boolean(forceBelowLimit || s.startsWith('<') || s.startsWith('＜')),
     numericPct: null
   };
 }
 
 /**
- * 方案 4.2 高危 MRD 自动提示判定（docs/02 v4.0 第 3 节 & docs/03 Q3）
- * - D46 >= 1%
- * - D124 >= 0.01%
- * - 间期（interim）任意一次 >= 0.01%
+ * 中高危 B-ALL 方案 4.2 高危 MRD 自动提示判定
  */
 export function checkHighRiskMrdAlert(timepointOrContext = '', mrdInput = '', forceBelowLimit = null) {
   const parsed = typeof mrdInput === 'object' && mrdInput !== null
@@ -203,12 +285,183 @@ export function checkHighRiskMrdAlert(timepointOrContext = '', mrdInput = '', fo
 }
 
 /**
- * 将旧版 v3 chemoPlan.items[] 转换为 v4 二维矩阵 columns[] + cells[]（docs/02 v4.0 2.5）
+ * 按当前患者所属方案给出 MRD 录入实时临床预警（支持低危升级预警、中高危 HR 预警、T-ALL D46 分流提示）
  */
-function convertLegacyChemoItemsToMatrix(cp, stageStartDate, rawProtocol = null) {
+export function checkProtocolMrdClinicalAlert(protocolId, timepointOrContext = '', mrdInput = '', forceBelowLimit = null) {
+  const parsed = typeof mrdInput === 'object' && mrdInput !== null
+    ? mrdInput
+    : parseMrdNumeric(mrdInput, forceBelowLimit);
+  if (!parsed || parsed.belowLimit || parsed.numericPct === null || !Number.isFinite(parsed.numericPct)) {
+    return null;
+  }
+  const pct = parsed.numericPct;
+  const ctx = String(timepointOrContext || '');
+
+  if (protocolId === LR_PROTOCOL_ID) {
+    if (/d19|诱导中/i.test(ctx) && pct >= 1.0) {
+      return `低危方案 4.2.3 / 5.4 升级提示：D19 MRD 为 ${parsed.value}（≥ 1%），达中高危升级阈值！保存后可点击治疗主页「转中高危方案」切换至 CCCG-I/HR-B-ALL-2025。`;
+    }
+    if (/d46|诱导末/i.test(ctx) && !/d60/i.test(ctx) && pct >= 0.01) {
+      return `低危方案 5.4 升级提示：诱导末 D46 MRD 为 ${parsed.value}（≥ 0.01%），须升级转入 CCCG-I/HR-B-ALL-2025 巩固治疗！保存后可在治疗主页一键办理方案升级。`;
+    }
+    if (/d60|blina|巩固后/i.test(ctx) && pct >= 0.01) {
+      return `低危方案 5.4 升级提示：Blina-14 后 D60 MRD 为 ${parsed.value}（≥ 0.01%），须转入 CCCG-I/HR-B-ALL-2025 B 组（5 g/m²×3 HD-MTX + Blina-14）！保存后可一键升级。`;
+    }
+    return null;
+  }
+
+  if (protocolId === TALL_PROTOCOL_ID) {
+    if (/d46|诱导末/i.test(ctx) && pct >= 0.01) {
+      return `T-ALL 方案分流提示：D46 MRD 为 ${parsed.value}（≥ 0.01%）；non-ETP 患者后续进入 HHT 随机组（A组 1 mg/m² vs B组 2 mg/m² + Ara-C + VP16），不再继续达沙替尼。`;
+    }
+    if (/4×hdmtx|再诱导前|巩固后/i.test(ctx) && pct >= 0.01) {
+      return `T-ALL 方案高危提示：巩固后 MRD 仍为 ${parsed.value}（≥ 0.01%），建议评估异基因造血干细胞移植（allo-HSCT）指征。`;
+    }
+    return null;
+  }
+
+  return checkHighRiskMrdAlert(timepointOrContext, parsed, forceBelowLimit);
+}
+
+/**
+ * 低危 B-ALL 患者专属：检测是否触发转入中高危 B-ALL 方案预警（严禁在 I/HR 或 T-ALL 患者上触发，docs/03 M4）
+ */
+export function checkLrUpgradeAlert(patient, lrProtocol = null) {
+  if (!patient || patient.protocolId !== LR_PROTOCOL_ID || patient.archived) {
+    return null;
+  }
+  const mrdList = Array.isArray(patient.mrd) ? [...patient.mrd] : [];
+  if (mrdList.length === 0) return null;
+
+  mrdList.sort((a, b) => String(b?.date || '').localeCompare(String(a?.date || '')));
+  const rules = Array.isArray(lrProtocol?.upgradeRules) && lrProtocol.upgradeRules.length > 0
+    ? lrProtocol.upgradeRules
+    : DEFAULT_LR_UPGRADE_RULES;
+
+  const findRule = (id) => rules.find((r) => r.id === id) || DEFAULT_LR_UPGRADE_RULES.find((r) => r.id === id);
+
+  for (const m of mrdList) {
+    if (!m) continue;
+    const parsed = (typeof m.belowLimit === 'boolean' && m.numericPct !== undefined)
+      ? { value: m.value, belowLimit: m.belowLimit, numericPct: m.numericPct }
+      : parseMrdNumeric(m.value);
+    if (parsed.belowLimit || parsed.numericPct === null || !Number.isFinite(parsed.numericPct)) {
+      continue;
+    }
+    const pct = Number(parsed.numericPct);
+    const tp = `${m.timepoint || ''} ${m.note || ''}`;
+
+    if ((/(?:^|[^a-z0-9])d60(?:$|[^0-9])|blina.*后|巩固后/i.test(tp)) && pct >= 0.01) {
+      const rule = findRule('lr_d60_mrd');
+      return {
+        ruleId: 'lr_d60_mrd',
+        pathwayKey: 'd60',
+        mrdRecord: m,
+        timepoint: m.timepoint || 'D60',
+        mrdValue: parsed.value,
+        date: m.date,
+        defaultTargetStageId: rule?.defaultTargetStageId || 'b_hdmtx1',
+        targetChoices: rule?.targetChoices || ['b_hdmtx1'],
+        defaultRandomized: true,
+        defaultArm: 'B',
+        title: `D60 MRD = ${parsed.value}（≥ 0.01%），建议转入中高危 B 组`,
+        reasonText: `D60（Blina-14 后）MRD = ${parsed.value}（≥ 0.01%），按低危方案 5.4 转入 I/HR-2025 B 组（5 g/m²×3 HD-MTX + Blina-14）`,
+        note: rule?.note || ''
+      };
+    }
+
+    if ((/(?:^|[^a-z0-9])d46(?:$|[^0-9])|诱导末/i.test(tp)) && !/(?:^|[^a-z0-9])d60(?:$|[^0-9])/i.test(tp) && pct >= 0.01) {
+      const rule = findRule('lr_d46_mrd');
+      return {
+        ruleId: 'lr_d46_mrd',
+        pathwayKey: 'd46',
+        mrdRecord: m,
+        timepoint: m.timepoint || 'D46',
+        mrdValue: parsed.value,
+        date: m.date,
+        defaultTargetStageId: rule?.defaultTargetStageId || 'a_blina28',
+        targetChoices: rule?.targetChoices || ['a_blina28', 'b_blina14_1', 'cat_early'],
+        defaultRandomized: true,
+        defaultArm: 'A',
+        title: `D46 MRD = ${parsed.value}（≥ 0.01%），建议升级至中高危巩固`,
+        reasonText: `诱导末 D46 MRD = ${parsed.value}（≥ 0.01%），按低危方案 5.4 转入 I/HR-2025 巩固治疗`,
+        note: rule?.note || ''
+      };
+    }
+
+    if ((/(?:^|[^a-z0-9])d19(?:$|[^0-9])|诱导中/i.test(tp)) && pct >= 1.0) {
+      const rule = findRule('lr_d19_mrd');
+      return {
+        ruleId: 'lr_d19_mrd',
+        pathwayKey: 'd19',
+        mrdRecord: m,
+        timepoint: m.timepoint || 'D19',
+        mrdValue: parsed.value,
+        date: m.date,
+        defaultTargetStageId: rule?.defaultTargetStageId || 'cat_ind',
+        targetChoices: rule?.targetChoices || ['pvdl', 'cat_ind', 'minicvd'],
+        defaultRandomized: true,
+        defaultArm: null,
+        title: `D19 MRD = ${parsed.value}（≥ 1%），建议升级至中高危方案`,
+        reasonText: `诱导中 D19 MRD = ${parsed.value}（≥ 1%），按低危方案 4.2.3 / 5.4 升级转入 I/HR-2025 方案`,
+        note: rule?.note || ''
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 判断该阶段是否按 cycleKey 拆分为多张周期化疗矩阵（如 interim/lr_interim/t_etp_interim/t_nonetp_interim 及各 maint1/maint2）
+ */
+export function isMultiCycleChemoStage(stage) {
+  if (!stage) return false;
+  if (stage.cycleConfig) return true;
+  if (Array.isArray(stage.subCycles) && stage.subCycles.some((sc) => String(sc?.id || '').startsWith('c'))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 判断 T-ALL 患者是否属于 ETP / near-ETP 主线（同时兼容 protocolOptions.tSubtype 'ETP' 与 diagnosis.tSubtype 'etp' 及 stageHistory）
+ */
+export function isTallEtpPatient(patient) {
+  if (!patient) return false;
+  const shIds = (patient.stageHistory || []).map((s) => String(s?.stageId || ''));
+  if (shIds.some((id) => id.startsWith('t_etp_'))) return true;
+  if (shIds.some((id) => id.startsWith('t_nonetp_'))) return false;
+  const rawSub = String(patient.protocolOptions?.tSubtype || patient.diagnosis?.tSubtype || '').trim();
+  if (/^(?:etp|near[-_]?etp)$/i.test(rawSub)) return true;
+  if (/non[-_]?etp/i.test(rawSub)) return false;
+  const immuno = String(patient.diagnosis?.immunophenotype || '');
+  if (/^(?:ETP|near-ETP)/i.test(immuno)) return true;
+  return false;
+}
+
+/**
+ * 判断 T-ALL 患者是否处于 non-ETP 达沙替尼（CAT+Das）支线
+ */
+export function isTallDasatinibPatient(patient) {
+  if (!patient || isTallEtpPatient(patient)) return false;
+  const shIds = (patient.stageHistory || []).map((s) => String(s?.stageId || ''));
+  if (patient.protocolOptions?.tNonEtpD46Branch === 'das') return true;
+  if (patient.protocolOptions?.tNonEtpD46Branch === 'hht_a' || patient.protocolOptions?.tNonEtpD46Branch === 'hht_b') {
+    return false;
+  }
+  if (shIds.includes('t_nonetp_cat_das')) return true;
+  if (shIds.includes('t_nonetp_hht_a') || shIds.includes('t_nonetp_hht_b')) return false;
+  return false;
+}
+
+/**
+ * 将旧版 v3 chemoPlan.items[] 转换为 v4/v5 二维矩阵 columns[] + cells[]
+ */
+function convertLegacyChemoItemsToMatrix(cp, stageStartDate, rawProtocol = null, patient = null) {
   const items = Array.isArray(cp?.items) ? cp.items : [];
   const stageDef = (rawProtocol?.stages || []).find((s) => s.id === cp?.stageId) || null;
-  const tpls = stageDef ? resolveStageChemoTemplates(stageDef, cp?.cycleKey) : [];
+  const tpls = stageDef ? resolveStageChemoTemplates(stageDef, cp?.cycleKey, patient) : [];
   const tplByDrug = new Map(tpls.map((t) => [t.drug, t]));
 
   const columns = [];
@@ -233,6 +486,7 @@ function convertLegacyChemoItemsToMatrix(cp, stageStartDate, rawProtocol = null)
         unit: it.unit ?? tpl?.unit ?? '',
         maxDose: tpl?.maxDose ?? null,
         blinaConfig: tpl?.blinaConfig || null,
+        hasRampDay: Boolean(tpl?.hasRampDay),
         route: it.route || tpl?.route || '',
         dnrMgPerM2: it.dnrMgPerM2 != null ? Number(it.dnrMgPerM2) : (tpl?.dnrMgPerM2 ?? null),
         isOralRoutine: isOralRoutineDrug(tpl || it),
@@ -283,7 +537,7 @@ function convertLegacyChemoItemsToMatrix(cp, stageStartDate, rawProtocol = null)
     return cmp !== 0 ? cmp : (colOrder.get(a.colId) ?? 0) - (colOrder.get(b.colId) ?? 0);
   });
 
-  const out = {
+  return {
     id: cp.id || genId(`cp_${cp.stageId || 'st'}`),
     stageId: cp.stageId,
     cycleKey: cp.cycleKey ?? null,
@@ -294,18 +548,18 @@ function convertLegacyChemoItemsToMatrix(cp, stageStartDate, rawProtocol = null)
     columns,
     cells
   };
-  return out;
 }
 
 /**
- * v1 / v2 / v3 → v4 患者记录自动无损迁移（docs/02 v4.0 第 2–3 节）
- * - v1 旧 stageId 映射；v2 adverseEvents/infections → complications
- * - v3 stageHistory[].stageNote 字符串 → stageNotes[] 按日数组
- * - v3 chemoPlans[].items[] → columns[] + cells[] 二维执行矩阵
- * - labs[] 自动匹配补齐 stageId；mrd[] 补齐 method / belowLimit / numericPct；补齐 evalResults[]
+ * v1 / v2 / v3 → v4 患者记录自动无损迁移
  */
-export function migratePatientToV4(patient, rawProtocol = null) {
+export function migratePatientToV4(patient, rawProtocolOrMap = null) {
   if (!patient || typeof patient !== 'object') return { patient, migrated: false };
+  const pid = inferProtocolIdForMigration(patient);
+  const rawProtocol = isProtocolsMap(rawProtocolOrMap)
+    ? (rawProtocolOrMap[pid] || rawProtocolOrMap[DEFAULT_PROTOCOL_ID])
+    : rawProtocolOrMap;
+
   let migrated = false;
 
   // 1. stageHistory 迁移：v1 stageId + stageNote → stageNotes[]
@@ -479,7 +733,7 @@ export function migratePatientToV4(patient, rawProtocol = null) {
     }
     migrated = true;
     const shEntry = shById.get(cp.stageId);
-    return convertLegacyChemoItemsToMatrix(cp, shEntry?.startDate || patient.enrollDate, rawProtocol);
+    return convertLegacyChemoItemsToMatrix(cp, shEntry?.startDate || patient.enrollDate, rawProtocol, patient);
   });
 
   if ('adverseEvents' in patient || 'infections' in patient) {
@@ -504,73 +758,71 @@ export function migratePatientToV4(patient, rawProtocol = null) {
   return { patient: cleaned, migrated: true };
 }
 
-// 保持旧调用签名兼容
-export const migratePatientToV3 = migratePatientToV4;
-export const migratePatientV1ToV2 = migratePatientToV4;
-
 /**
- * 判断与升级 settings.protocolOverrides（兼容 v2/v3 有效阶段覆盖并升级为 protocolVersion: 4，丢弃 v1 占位覆盖）
+ * v1 / v2 / v3 / v4 → v5 患者记录自动无损迁移（补齐 protocolId、phone、protocolTransitions、protocolOptions、labs[].customItems 等）
  */
-export function isValidV4ProtocolOverrides(protocolOverrides) {
-  return Boolean(
-    protocolOverrides &&
-    typeof protocolOverrides === 'object' &&
-    !Array.isArray(protocolOverrides) &&
-    protocolOverrides.protocolVersion === PROTOCOL_VERSION &&
-    protocolOverrides.stages &&
-    typeof protocolOverrides.stages === 'object'
-  );
-}
-
-export const isValidV3ProtocolOverrides = isValidV4ProtocolOverrides;
-
-export function isValidCompatibleProtocolOverrides(protocolOverrides) {
-  return Boolean(
-    protocolOverrides &&
-    typeof protocolOverrides === 'object' &&
-    !Array.isArray(protocolOverrides) &&
-    (protocolOverrides.protocolVersion === 2 || protocolOverrides.protocolVersion === 3 || protocolOverrides.protocolVersion === 4) &&
-    protocolOverrides.stages &&
-    typeof protocolOverrides.stages === 'object'
-  );
-}
-
-export const isValidV2ProtocolOverrides = isValidCompatibleProtocolOverrides;
-
-export function migrateProtocolOverridesToV4(savedOverrides) {
-  if (!savedOverrides) {
-    return { overrides: { protocolVersion: PROTOCOL_VERSION, stages: {} }, migrated: false, discardedV1: false };
-  }
-  if (isValidV4ProtocolOverrides(savedOverrides)) {
-    return { overrides: savedOverrides, migrated: false, discardedV1: false };
-  }
-  if (isValidCompatibleProtocolOverrides(savedOverrides)) {
-    return {
-      overrides: {
-        protocolVersion: PROTOCOL_VERSION,
-        stages: { ...savedOverrides.stages }
-      },
-      migrated: true,
-      discardedV1: false
-    };
-  }
-  const hadKeys = typeof savedOverrides === 'object' && Object.keys(savedOverrides).length > 0;
+export function migratePatientToV5(patient, rawProtocolsOrSingle = null) {
+  if (!patient || typeof patient !== 'object') return { patient, migrated: false };
+  const v4Res = migratePatientToV4(patient, rawProtocolsOrSingle);
+  const v5Res = ensurePatientV5Fields(v4Res.patient);
   return {
-    overrides: { protocolVersion: PROTOCOL_VERSION, stages: {} },
-    migrated: hadKeys,
-    discardedV1: hadKeys
+    patient: v5Res.patient,
+    migrated: Boolean(v4Res.migrated || v5Res.migrated)
   };
 }
 
-export const migrateProtocolOverridesToV3 = migrateProtocolOverridesToV4;
+export const migratePatientToV3 = migratePatientToV5;
+export const migratePatientV1ToV2 = migratePatientToV5;
 
 /**
- * 合并 protocol.json（v4）与 settings.protocolOverrides
+ * 判断与升级 settings.protocolOverrides（兼容 v2/v3/v4 单方案覆盖与 v5 多方案分桶覆盖）
+ */
+export function isValidCompatibleProtocolOverrides(protocolOverrides) {
+  if (!protocolOverrides || typeof protocolOverrides !== 'object' || Array.isArray(protocolOverrides)) {
+    return false;
+  }
+  if (isValidV5ProtocolOverrides(protocolOverrides)) {
+    return true;
+  }
+  return Boolean(
+    (protocolOverrides.protocolVersion === 2 ||
+      protocolOverrides.protocolVersion === 3 ||
+      protocolOverrides.protocolVersion === 4 ||
+      protocolOverrides.protocolVersion === 5) &&
+    protocolOverrides.stages &&
+    typeof protocolOverrides.stages === 'object'
+  );
+}
+
+export const isValidV4ProtocolOverrides = isValidV5ProtocolOverrides;
+export const isValidV3ProtocolOverrides = isValidV5ProtocolOverrides;
+export const isValidV2ProtocolOverrides = isValidCompatibleProtocolOverrides;
+export const migrateProtocolOverridesToV4 = migrateProtocolOverridesToV5;
+export const migrateProtocolOverridesToV3 = migrateProtocolOverridesToV5;
+export { migrateProtocolOverridesToV5, isValidV5ProtocolOverrides };
+
+function extractStageOverridesForProtocol(protocolId, protocolOverrides) {
+  if (!protocolOverrides || typeof protocolOverrides !== 'object') return {};
+  if (protocolOverrides.byProtocol && typeof protocolOverrides.byProtocol === 'object') {
+    const bucket = protocolOverrides.byProtocol[protocolId];
+    return (bucket && bucket.stages && typeof bucket.stages === 'object') ? bucket.stages : {};
+  }
+  if (protocolOverrides.stages && typeof protocolOverrides.stages === 'object') {
+    if (!protocolId || protocolId === IHR_PROTOCOL_ID) {
+      return protocolOverrides.stages;
+    }
+  }
+  return {};
+}
+
+/**
+ * 合并单个 protocol*.json（v5）与 settings.protocolOverrides
  */
 export function mergeProtocol(rawProtocol, protocolOverrides = null) {
-  const stageOverrides = isValidCompatibleProtocolOverrides(protocolOverrides)
-    ? protocolOverrides.stages
-    : {};
+  if (!rawProtocol) return null;
+  const pid = rawProtocol.id || DEFAULT_PROTOCOL_ID;
+  const stageOverrides = extractStageOverridesForProtocol(pid, protocolOverrides);
+  const regMeta = PROTOCOL_META_BY_ID[pid] || null;
 
   const stages = (rawProtocol.stages || []).map((st) => {
     const ov = stageOverrides[st.id];
@@ -590,6 +842,7 @@ export function mergeProtocol(rawProtocol, protocolOverrides = null) {
         name: ev.name,
         dayOffset: Number(ev.dayOffset),
         type: ev.type || 'OTHER',
+        subCycleId: ev.subCycleId || null,
         placeholder: Boolean(ev.placeholder)
       }))
       .sort((a, b) => a.dayOffset - b.dayOffset);
@@ -621,6 +874,18 @@ export function mergeProtocol(rawProtocol, protocolOverrides = null) {
 
   return {
     ...rawProtocol,
+    id: pid,
+    shortName: rawProtocol.shortName || regMeta?.shortName || rawProtocol.name || pid,
+    tabLabel: rawProtocol.tabLabel || regMeta?.tabLabel || rawProtocol.shortName || '方案',
+    accentColor: rawProtocol.accentColor || regMeta?.accentColor || '#007aff',
+    canUpgradeTo: rawProtocol.canUpgradeTo !== undefined ? rawProtocol.canUpgradeTo : (pid === LR_PROTOCOL_ID ? IHR_PROTOCOL_ID : null),
+    upgradeRules: Array.isArray(rawProtocol.upgradeRules)
+      ? rawProtocol.upgradeRules
+      : (pid === LR_PROTOCOL_ID ? DEFAULT_LR_UPGRADE_RULES : []),
+    mrdTimepoints: Array.isArray(rawProtocol.mrdTimepoints) && rawProtocol.mrdTimepoints.length > 0
+      ? rawProtocol.mrdTimepoints
+      : (DEFAULT_MRD_TIMEPOINTS_BY_PROTOCOL[pid] || DEFAULT_MRD_TIMEPOINTS_BY_PROTOCOL[DEFAULT_PROTOCOL_ID]),
+    protocolSummary: rawProtocol.protocolSummary || null,
     stages,
     stagesById,
     globalPrecautions: Array.isArray(rawProtocol.globalPrecautions) ? rawProtocol.globalPrecautions : [],
@@ -635,9 +900,59 @@ export function mergeProtocol(rawProtocol, protocolOverrides = null) {
 }
 
 /**
+ * 批量合并全部 3 套方案字典与分桶 protocolOverrides
+ */
+export function mergeAllProtocols(rawProtocolsMap, protocolOverrides = null) {
+  const out = {};
+  for (const [pid, rawProto] of Object.entries(rawProtocolsMap || {})) {
+    if (rawProto) {
+      out[pid] = mergeProtocol(rawProto, protocolOverrides);
+    }
+  }
+  return out;
+}
+
+/**
+ * 计算维持治疗阶段的实际周期配置（支持 T-ALL cycleSchedule [56,56,56,56,56,49,49,49,49] 与低危 lrMaint2Mode 减强 4 周期）
+ */
+export function getEffectiveCycleConfig(stage, patient = null) {
+  if (!stage?.cycleConfig) return null;
+  const cc = stage.cycleConfig;
+  const isReducedLrMaint2 = stage.id === 'lr_maint2'
+    && patient?.protocolOptions?.lrMaint2Mode === 'reduced'
+    && Number(cc.reducedTotalCycles) > 0;
+
+  const totalCycles = isReducedLrMaint2
+    ? Number(cc.reducedTotalCycles)
+    : (Number(cc.totalCycles) || 1);
+  const scheduleArr = Array.isArray(cc.cycleSchedule) ? cc.cycleSchedule : null;
+  const cycleDaysList = [];
+  for (let i = 1; i <= totalCycles; i++) {
+    let days;
+    if (scheduleArr && Number(scheduleArr[i - 1]) > 0) {
+      days = Number(scheduleArr[i - 1]);
+    } else if (i === totalCycles) {
+      days = Number(cc.lastCycleDays || cc.cycleDays) || 28;
+    } else {
+      days = Number(cc.cycleDays) || 28;
+    }
+    cycleDaysList.push(days);
+  }
+  const totalDays = cycleDaysList.reduce((acc, d) => acc + d, 0);
+  return {
+    totalCycles,
+    isReducedLrMaint2,
+    label: cc.label || '周期',
+    cycleDaysList,
+    totalDays,
+    lastCycleNote: cc.lastCycleNote || cc.splitNote || (isReducedLrMaint2 ? (cc.reducedCondition || '减强维持 4 周期（32 周）') : '')
+  };
+}
+
+/**
  * 计算阶段内各子周期的实际起始与结束日期（未填项按 startDate 或上一周期顺推）
  */
-export function resolveSubCycleSchedule(stageEntry, stage) {
+export function resolveSubCycleSchedule(stageEntry, stage, patient = null) {
   if (!stageEntry || !stage || !parseYMD(stageEntry.startDate)) return [];
   const subStarts = stageEntry.subStarts && typeof stageEntry.subStarts === 'object'
     ? stageEntry.subStarts
@@ -645,26 +960,29 @@ export function resolveSubCycleSchedule(stageEntry, stage) {
 
   let descriptors = [];
   if (Array.isArray(stage.subCycles) && stage.subCycles.length > 0) {
-    const baseWeek = Array.isArray(stage.weekRange) ? stage.weekRange[0] : 1;
+    const baseWeek = Array.isArray(stage.weekRange) && stage.weekRange.length >= 1
+      ? Number(stage.weekRange[0])
+      : Number(stage.subCycles[0]?.weekStart || 1);
     descriptors = stage.subCycles.map((sc) => {
       const stdStartOffset = (Number(sc.weekStart) - baseWeek) * 7 + 1;
       const days = Number(sc.days) || 7;
       return {
         ...sc,
+        drugTag: sc.drugTag || sc.drug || '',
         days,
         stdStartOffset,
         stdEndOffset: stdStartOffset + days - 1
       };
     });
   } else if (stage.cycleConfig) {
-    const { totalCycles, cycleDays, lastCycleDays = cycleDays, label = '周期' } = stage.cycleConfig;
+    const eff = getEffectiveCycleConfig(stage, patient);
     let offset = 1;
-    for (let i = 1; i <= totalCycles; i++) {
-      const days = i === totalCycles ? Number(lastCycleDays) : Number(cycleDays);
+    for (let i = 1; i <= eff.totalCycles; i++) {
+      const days = eff.cycleDaysList[i - 1];
       descriptors.push({
         id: `c${i}`,
         cycleIndex: i,
-        label: `第${i}${label}`,
+        label: `第${i}${eff.label}`,
         days,
         stdStartOffset: offset,
         stdEndOffset: offset + days - 1
@@ -692,27 +1010,43 @@ export function resolveSubCycleSchedule(stageEntry, stage) {
 }
 
 /**
- * 新建/更改患者指定周次换算（docs/02 第 3 节 buildStageEntryForWeek）
+ * 新建/更改患者指定周次换算（支持全部三方案含 weekRange/subCycles 的阶段：interim, reind, lr_reind1, lr_interim, lr_reind2, t_etp_interim, t_etp_reind, t_nonetp_interim, t_nonetp_reind）
  */
 export function buildStageEntryForWeek(stageId, weekNum, weekStartDate, protocol = null) {
   const w = Number(weekNum);
   if (!parseYMD(weekStartDate)) return null;
 
+  const stage = protocol?.stagesById?.[stageId] || null;
+  if (stage && Array.isArray(stage.weekRange) && stage.weekRange.length === 2) {
+    const [wMin, wMax] = stage.weekRange.map(Number);
+    const clampedW = Math.min(wMax, Math.max(wMin, Number.isFinite(w) ? Math.round(w) : wMin));
+    const subCycles = Array.isArray(stage.subCycles) ? stage.subCycles : [];
+    const cyc = subCycles.find((c) => clampedW >= Number(c.weekStart) && clampedW <= Number(c.weekEnd)) || subCycles[0] || null;
+    const stageStart = addDays(weekStartDate, -(clampedW - wMin) * 7);
+    const subStarts = cyc
+      ? { [cyc.id]: addDays(weekStartDate, -(clampedW - Number(cyc.weekStart)) * 7) }
+      : { [`w${clampedW}`]: weekStartDate };
+    return {
+      stageId,
+      startDate: stageStart,
+      endDate: null,
+      subStarts,
+      stageNotes: []
+    };
+  }
+
   if (stageId === 'interim') {
     const clampedW = Math.min(18, Math.max(1, Number.isFinite(w) ? Math.round(w) : 1));
-    const stage = protocol?.stagesById?.interim;
-    const subCycles = Array.isArray(stage?.subCycles) && stage.subCycles.length > 0
-      ? stage.subCycles
-      : [
-          { id: 'c1', weekStart: 1, weekEnd: 3 },
-          { id: 'c2', weekStart: 4, weekEnd: 6 },
-          { id: 'c3', weekStart: 7, weekEnd: 9 },
-          { id: 'c4', weekStart: 10, weekEnd: 12 },
-          { id: 'c5', weekStart: 13, weekEnd: 15 },
-          { id: 'c6', weekStart: 16, weekEnd: 18 }
-        ];
-    const cyc = subCycles.find((c) => clampedW >= Number(c.weekStart) && clampedW <= Number(c.weekEnd)) || subCycles[0];
-    const cycleStart = addDays(weekStartDate, -(clampedW - Number(cyc.weekStart)) * 7);
+    const fallbackSubs = [
+      { id: 'c1', weekStart: 1, weekEnd: 3 },
+      { id: 'c2', weekStart: 4, weekEnd: 6 },
+      { id: 'c3', weekStart: 7, weekEnd: 9 },
+      { id: 'c4', weekStart: 10, weekEnd: 12 },
+      { id: 'c5', weekStart: 13, weekEnd: 15 },
+      { id: 'c6', weekStart: 16, weekEnd: 18 }
+    ];
+    const cyc = fallbackSubs.find((c) => clampedW >= c.weekStart && clampedW <= c.weekEnd) || fallbackSubs[0];
+    const cycleStart = addDays(weekStartDate, -(clampedW - cyc.weekStart) * 7);
     const stageStart = addDays(weekStartDate, -(clampedW - 1) * 7);
     return {
       stageId: 'interim',
@@ -744,9 +1078,9 @@ export function buildStageEntryForWeek(stageId, weekNum, weekStartDate, protocol
 }
 
 /**
- * 间期（W1–W18）/ 再诱导（W19–W21）当前周次与维持（1/2）当前周期派生
+ * 间期/再诱导当前周次与维持（1/2）当前周期派生（支持全部三方案 cycleSchedule 与 lrMaint2Mode）
  */
-export function deriveStageProgress(stageEntry, stage, today = todayStr()) {
+export function deriveStageProgress(stageEntry, stage, today = todayStr(), patient = null) {
   if (!stageEntry || !stage || !parseYMD(stageEntry.startDate) || !parseYMD(today)) {
     return null;
   }
@@ -754,7 +1088,7 @@ export function deriveStageProgress(stageEntry, stage, today = todayStr()) {
   if (Array.isArray(stage.weekRange) && stage.weekRange.length === 2) {
     const [weekMin, weekMax] = stage.weekRange.map(Number);
     const subCycles = Array.isArray(stage.subCycles) ? stage.subCycles : [];
-    const schedule = resolveSubCycleSchedule(stageEntry, stage);
+    const schedule = resolveSubCycleSchedule(stageEntry, stage, patient);
 
     const expectedEnd = schedule.length > 0
       ? schedule[schedule.length - 1].effectiveEndDate
@@ -797,6 +1131,7 @@ export function deriveStageProgress(stageEntry, stage, today = todayStr()) {
         (c) => clampedWeek >= Number(c.weekStart) && clampedWeek <= Number(c.weekEnd)
       ) || null;
     }
+    const tagStr = activeCycle?.drugTag || activeCycle?.drug || '';
 
     return {
       kind: 'week',
@@ -812,16 +1147,17 @@ export function deriveStageProgress(stageEntry, stage, today = todayStr()) {
       chipLabel: isOverRange ? `W${weekMax}+` : `W${clampedWeek}`,
       detailLabel: isOverRange
         ? `第 ${weekMax} 周后（超期 ${overdueDays} 天）`
-        : `第 ${clampedWeek} 周${activeCycle?.drugTag ? ` · ${activeCycle.drugTag}` : ''}`
+        : `第 ${clampedWeek} 周${tagStr ? ` · ${tagStr}` : ''}`
     };
   }
 
   if (stage.cycleConfig) {
-    const totalCycles = Number(stage.cycleConfig.totalCycles) || 1;
-    const schedule = resolveSubCycleSchedule(stageEntry, stage);
+    const eff = getEffectiveCycleConfig(stage, patient);
+    const totalCycles = eff.totalCycles;
+    const schedule = resolveSubCycleSchedule(stageEntry, stage, patient);
     const expectedEnd = schedule.length > 0
       ? schedule[schedule.length - 1].effectiveEndDate
-      : addDays(stageEntry.startDate, Number(stage.durationDays) - 1);
+      : addDays(stageEntry.startDate, eff.totalDays - 1);
 
     let activeIdx = 0;
     for (let i = 0; i < schedule.length; i++) {
@@ -835,18 +1171,20 @@ export function deriveStageProgress(stageEntry, stage, today = todayStr()) {
     const activeSc = schedule[activeIdx];
     const dayInCycle = activeSc ? Math.max(1, (diffDays(activeSc.effectiveStartDate, today) ?? 0) + 1) : 1;
     const overdueDays = expectedEnd ? Math.max(0, diffDays(expectedEnd, today) ?? 0) : 0;
+    const reducedSuffix = eff.isReducedLrMaint2 ? '·减强' : '';
 
     return {
       kind: 'cycle',
       cycleIndex,
       totalCycles,
+      isReducedLrMaint2: eff.isReducedLrMaint2,
       dayInCycle,
       overdueDays,
       expectedEnd,
-      shortLabel: `第${cycleIndex}/${totalCycles}周期`,
-      chipLabel: `${cycleIndex}/${totalCycles}周期`,
-      detailLabel: `第 ${cycleIndex}/${totalCycles} 周期${overdueDays > 0 ? `（超期 ${overdueDays} 天）` : ''}`,
-      lastCycleNote: cycleIndex === totalCycles ? (stage.cycleConfig.lastCycleNote || '') : ''
+      shortLabel: `第${cycleIndex}/${totalCycles}周期${reducedSuffix}`,
+      chipLabel: `${cycleIndex}/${totalCycles}周期${reducedSuffix}`,
+      detailLabel: `第 ${cycleIndex}/${totalCycles} 周期${reducedSuffix ? '（减强32周）' : ''}${overdueDays > 0 ? `（超期 ${overdueDays} 天）` : ''}`,
+      lastCycleNote: cycleIndex === totalCycles ? eff.lastCycleNote : ''
     };
   }
 
@@ -854,7 +1192,7 @@ export function deriveStageProgress(stageEntry, stage, today = todayStr()) {
 }
 
 /**
- * 查找单个评估点在 patient.evalResults 中是否已有完成记录（兼容传对象 ev 或字符串 evId，以及同日合并的 MRD+BM 记录）
+ * 查找单个评估点在 patient.evalResults 中是否已有完成记录
  */
 export function findEvalResultForItem(patient, stageId, ev, cycleKey = null) {
   const list = Array.isArray(patient?.evalResults) ? patient.evalResults : [];
@@ -870,7 +1208,6 @@ export function findEvalResultForItem(patient, stageId, ev, cycleKey = null) {
   });
   if (exact) return exact;
 
-  // 若同阶段同天 MRD 评估已一并录入了 bmResult，视同配对的 BM 评估点也已完成
   if (evType === 'BM') {
     const paired = list.find((er) => {
       if (!er || er.stageId !== stageId) return false;
@@ -925,36 +1262,51 @@ function buildEvalGroupLabel(items, minOffset) {
 }
 
 /**
- * 计算单个阶段内所有评估点的实际预计日期，支持附加 patient 的 evalResults 完成状态
+ * 计算单个阶段内所有评估点的实际预计日期，支持附加 patient 的 evalResults 完成状态与 subCycleId 标记
  */
 export function computeGroupedStageEvaluations(stageEntry, stage, patient = null) {
   if (!stageEntry || !stage || !parseYMD(stageEntry.startDate)) return [];
   const evals = Array.isArray(stage.evaluations) ? stage.evaluations : [];
   if (evals.length === 0) return [];
 
-  const schedule = resolveSubCycleSchedule(stageEntry, stage);
+  const schedule = resolveSubCycleSchedule(stageEntry, stage, patient);
+  const effCc = stage.cycleConfig ? getEffectiveCycleConfig(stage, patient) : null;
+  const maxAllowedCycleIdx = effCc ? effCc.totalCycles : Infinity;
+
   const subStarts = stageEntry.subStarts && typeof stageEntry.subStarts === 'object'
     ? stageEntry.subStarts
     : {};
   const hasCustomSubStarts = Object.values(subStarts).some((v) => v && parseYMD(v));
+  const multiCycleChemo = isMultiCycleChemoStage(stage);
 
   const datedList = [];
   for (const ev of evals) {
     const offset = Number(ev.dayOffset);
     if (!Number.isFinite(offset) || offset < 0) continue;
 
-    let date = null;
-    let cycleKey = null;
-    const matchedCycle = schedule.find(
-      (sc) => offset >= sc.stdStartOffset && offset <= sc.stdEndOffset
-    );
-    if (matchedCycle && (stage.id === 'interim' || stage.id === 'maint1' || stage.id === 'maint2')) {
-      cycleKey = matchedCycle.id;
+    // 若低危维持2处于减强 4 周期模式，自动隐藏 c6/c8/c9 的超出周期评估项
+    if (effCc?.isReducedLrMaint2 && ev.subCycleId) {
+      const mCyc = /^c(\d+)$/i.exec(String(ev.subCycleId));
+      if (mCyc && Number(mCyc[1]) > maxAllowedCycleIdx) {
+        continue;
+      }
     }
 
+    const matchedCycle = (ev.subCycleId && schedule.find((sc) => sc.id === ev.subCycleId))
+      || schedule.find((sc) => offset >= sc.stdStartOffset && offset <= sc.stdEndOffset)
+      || null;
+
+    if (effCc?.isReducedLrMaint2 && !matchedCycle && offset > effCc.totalDays) {
+      continue;
+    }
+
+    const subCycleId = ev.subCycleId || (matchedCycle ? matchedCycle.id : null);
+    const cycleKey = multiCycleChemo && matchedCycle ? matchedCycle.id : null;
+
+    let date = null;
     if (offset === 0) {
       date = stageEntry.startDate;
-    } else if (hasCustomSubStarts && matchedCycle) {
+    } else if ((hasCustomSubStarts || Array.isArray(stage.cycleConfig?.cycleSchedule)) && matchedCycle) {
       date = addDays(matchedCycle.effectiveStartDate, offset - matchedCycle.stdStartOffset);
     } else {
       date = addDays(stageEntry.startDate, offset - 1);
@@ -966,6 +1318,8 @@ export function computeGroupedStageEvaluations(stageEntry, stage, patient = null
         ...ev,
         dayOffset: offset,
         date,
+        subCycleId,
+        subCycleLabel: matchedCycle?.label || subCycleId || null,
         cycleKey,
         completed: Boolean(evalResult),
         evalResult
@@ -998,12 +1352,16 @@ export function computeGroupedStageEvaluations(stageEntry, stage, patient = null
         completedResults.push(it.evalResult);
       }
     }
+    const subCycleIds = [...new Set(items.map((it) => it.subCycleId).filter(Boolean))];
 
     groups.push({
       id: fullMeta.id,
       date,
       dayOffset: minOffset,
       cycleKey: items[0]?.cycleKey || null,
+      subCycleId: subCycleIds[0] || null,
+      subCycleLabel: items[0]?.subCycleLabel || null,
+      subCycleIds,
       name: fullMeta.name,
       pendingName: pendingMeta ? pendingMeta.name : fullMeta.name,
       evalType: fullMeta.evalType,
@@ -1023,6 +1381,71 @@ export const computeStageEvaluationsWithStatus = computeGroupedStageEvaluations;
 
 export function groupStageEvaluationsByDay(evaluations = []) {
   return computeGroupedStageEvaluations({ startDate: '2026-01-01' }, { evaluations });
+}
+
+/**
+ * 按当前活跃子周期拆分本阶段评估节点（docs/02 v5.0 第 3 节 17 & docs/03 C3）
+ * - 对多子周期阶段（如 interim W1–W18、lr_interim、t_etp_interim、t_nonetp_interim、reind、maint1/2 等），默认仅在 activeEvals 返回当前活跃子周期的评估项，其余子周期放入 otherCycleEvals 供折叠栏展开查看。
+ */
+export function partitionStageEvaluationsBySubCycle(stageEntry, stage, patient = null, today = todayStr()) {
+  const allGroups = computeGroupedStageEvaluations(stageEntry, stage, patient);
+  const hasMultiSub = Boolean(
+    stage &&
+    ((Array.isArray(stage.subCycles) && stage.subCycles.length > 1) ||
+      (stage.cycleConfig && (Number(stage.cycleConfig.totalCycles) || 1) > 1))
+  );
+
+  if (!hasMultiSub || allGroups.length === 0) {
+    return {
+      hasSubCycles: false,
+      activeSubCycleId: null,
+      activeSubCycleLabel: null,
+      activeEvals: allGroups,
+      otherCycleEvals: [],
+      allGroups
+    };
+  }
+
+  const prog = deriveStageProgress(stageEntry, stage, today, patient);
+  let activeSubCycleId = null;
+  let activeSubCycleLabel = null;
+  if (prog?.kind === 'week' && prog.cycle?.id) {
+    activeSubCycleId = prog.cycle.id;
+    activeSubCycleLabel = prog.cycle.label || prog.shortLabel;
+  } else if (prog?.kind === 'cycle' && prog.cycleIndex) {
+    activeSubCycleId = `c${prog.cycleIndex}`;
+    activeSubCycleLabel = prog.shortLabel;
+  }
+
+  if (!activeSubCycleId) {
+    return {
+      hasSubCycles: false,
+      activeSubCycleId: null,
+      activeSubCycleLabel: null,
+      activeEvals: allGroups,
+      otherCycleEvals: [],
+      allGroups
+    };
+  }
+
+  const activeEvals = [];
+  const otherCycleEvals = [];
+  for (const grp of allGroups) {
+    if (!grp.subCycleIds || grp.subCycleIds.length === 0 || grp.subCycleIds.includes(activeSubCycleId)) {
+      activeEvals.push(grp);
+    } else {
+      otherCycleEvals.push(grp);
+    }
+  }
+
+  return {
+    hasSubCycles: true,
+    activeSubCycleId,
+    activeSubCycleLabel,
+    activeEvals,
+    otherCycleEvals,
+    allGroups
+  };
 }
 
 export function getActiveAdmission(patient) {
@@ -1168,9 +1591,6 @@ export function checkMeasurementStale(patient, today = todayStr()) {
   };
 }
 
-/**
- * 化疗剂量数值格式化
- */
 export function formatDoseNumber(val, unit = '') {
   if (!Number.isFinite(val)) return '—';
   if (unit === 'U') {
@@ -1183,38 +1603,47 @@ export function formatDoseNumber(val, unit = '') {
 }
 
 /**
- * 获取某阶段在化疗用药表中可切换的子周期列表（仅 interim、maint1、maint2 按周期拆分）
+ * 获取某阶段在化疗用药表中可切换的子周期列表（支持三方案全部按周期拆分阶段）
  */
-export function getChemoCycleOptionsForStage(stage, stageEntry = null) {
+export function getChemoCycleOptionsForStage(stage, stageEntry = null, patient = null) {
   if (!stage) return [];
   const schedule = stageEntry && parseYMD(stageEntry.startDate)
-    ? resolveSubCycleSchedule(stageEntry, stage)
+    ? resolveSubCycleSchedule(stageEntry, stage, patient)
     : [];
 
-  if (stage.id === 'interim') {
-    const subCycles = Array.isArray(stage.subCycles) ? stage.subCycles : [];
-    return subCycles.map((sc, i) => ({
+  if (Array.isArray(stage.subCycles) && stage.subCycles.some((sc) => String(sc?.id || '').startsWith('c'))) {
+    return stage.subCycles.map((sc, i) => ({
       cycleKey: sc.id,
       label: sc.label || `第${i + 1}周期`,
-      drugTag: sc.drugTag || (i % 2 === 0 ? 'DNR' : 'VEN'),
+      drugTag: sc.drugTag || sc.drug || '',
       startDate: schedule[i]?.effectiveStartDate || null,
       days: Number(sc.days) || 21
     }));
   }
 
-  if (stage.id === 'maint1' || stage.id === 'maint2') {
-    const total = Number(stage.cycleConfig?.totalCycles) || (stage.id === 'maint1' ? 5 : 8);
-    const cycleDays = Number(stage.cycleConfig?.cycleDays) || (stage.id === 'maint1' ? 28 : 56);
-    const lastDays = Number(stage.cycleConfig?.lastCycleDays) || cycleDays;
+  if (stage.cycleConfig) {
+    const eff = getEffectiveCycleConfig(stage, patient);
     const out = [];
-    for (let i = 1; i <= total; i++) {
+    for (let i = 1; i <= eff.totalCycles; i++) {
       const ck = `c${i}`;
+      const days = eff.cycleDaysList[i - 1];
+      let suffix = '';
+      let drugTag = '';
+      if (stage.id === 'maint2' && i === 8) {
+        suffix = ' (42天·无IV)';
+        drugTag = '无CTX/Ara-C';
+      } else if (stage.id === 't_maint2') {
+        suffix = i <= 5 ? ' (8周·含IV)' : ' (7周·纯口服)';
+        drugTag = i <= 5 ? '含CTX/Ara-C' : '纯口服';
+      } else if (eff.isReducedLrMaint2 && i === eff.totalCycles) {
+        suffix = ' (减强结疗)';
+      }
       out.push({
         cycleKey: ck,
-        label: `第${i}/${total}周期${stage.id === 'maint2' && i === 8 ? ' (42天·无IV)' : ''}`,
-        drugTag: stage.id === 'maint2' && i === 8 ? '无CTX/Ara-C' : '',
+        label: `第${i}/${eff.totalCycles}周期${suffix}`,
+        drugTag,
         startDate: schedule[i - 1]?.effectiveStartDate || null,
-        days: i === total ? lastDays : cycleDays
+        days
       });
     }
     return out;
@@ -1224,27 +1653,51 @@ export function getChemoCycleOptionsForStage(stage, stageEntry = null) {
 }
 
 /**
- * 解析阶段及指定 cycleKey 对应的 ChemoTemplate 数组
+ * 解析阶段及指定 cycleKey 对应的 ChemoTemplate 数组（支持 I/HR、LR 与 T-ALL 全部变体）
  */
-export function resolveStageChemoTemplates(stage, cycleKey = null) {
+export function resolveStageChemoTemplates(stage, cycleKey = null, patient = null) {
   if (!stage) return [];
-  if (stage.id === 'interim' && stage.chemoTemplatesByVariant) {
-    const isVen = cycleKey === 'c2' || cycleKey === 'c4' || cycleKey === 'c6';
-    return stage.chemoTemplatesByVariant[isVen ? 'ven' : 'dnr'] || [];
-  }
-  if (stage.id === 'maint2' && stage.chemoTemplatesByVariant) {
-    return stage.chemoTemplatesByVariant[cycleKey === 'c8' ? 'c8' : 'c1_7'] || [];
+  const vMap = stage.chemoTemplatesByVariant;
+  if (vMap && typeof vMap === 'object') {
+    if (stage.id === 'interim' || stage.id === 't_etp_interim') {
+      const isVen = cycleKey === 'c2' || cycleKey === 'c4' || cycleKey === 'c6';
+      return vMap[isVen ? 'ven' : 'dnr'] || [];
+    }
+    if (stage.id === 'lr_interim') {
+      const isPulse = cycleKey === 'c2' || cycleKey === 'c4';
+      return vMap[isPulse ? 'pulse' : 'oral'] || [];
+    }
+    if (stage.id === 'maint2') {
+      return vMap[cycleKey === 'c8' ? 'c8' : 'c1_7'] || [];
+    }
+    if (stage.id === 't_nonetp_interim') {
+      return vMap[isTallDasatinibPatient(patient) ? 'das' : 'no_das'] || vMap.no_das || [];
+    }
+    if (stage.id === 't_nonetp_reind') {
+      return vMap[isTallDasatinibPatient(patient) ? 'das' : 'hht'] || vMap.hht || [];
+    }
+    if (stage.id === 't_maint1') {
+      return vMap[isTallDasatinibPatient(patient) ? 'das' : 'no_das'] || vMap.no_das || [];
+    }
+    if (stage.id === 't_maint2') {
+      const cNum = Number(String(cycleKey || 'c1').replace(/^c/i, '')) || 1;
+      const isLate = cNum >= 6;
+      const isDas = isTallDasatinibPatient(patient);
+      const exactKey = isLate ? (isDas ? 'c6_9_das' : 'c6_9') : (isDas ? 'c1_5_das' : 'c1_5');
+      return vMap[exactKey] || vMap[isLate ? 'c6_9' : 'c1_5'] || [];
+    }
+    const firstKey = Object.keys(vMap)[0];
+    if (firstKey) return vMap[firstKey] || [];
   }
   return Array.isArray(stage.chemoTemplates) ? stage.chemoTemplates : [];
 }
 
-export function getDefaultCycleKeyForStage(stageEntry, stage, today = todayStr()) {
-  if (!stage) return null;
-  if (stage.id !== 'interim' && stage.id !== 'maint1' && stage.id !== 'maint2') {
+export function getDefaultCycleKeyForStage(stageEntry, stage, today = todayStr(), patient = null) {
+  if (!isMultiCycleChemoStage(stage)) {
     return null;
   }
   if (stageEntry && parseYMD(stageEntry.startDate)) {
-    const prog = deriveStageProgress(stageEntry, stage, today);
+    const prog = deriveStageProgress(stageEntry, stage, today, patient);
     if (prog?.kind === 'week' && prog.cycle?.id) {
       return prog.cycle.id;
     }
@@ -1273,7 +1726,62 @@ export function getChemoBasis(patient, refDate = todayStr()) {
   };
 }
 
-export function computeSingleTemplateDose(tpl, basis) {
+/**
+ * T-ALL ETP/near-ETP 维奈克拉（表 4.3.1.2.3）体重/年龄 5 档分档计算
+ */
+export function computeTallVenTierDose(basis, hasRampDay = false) {
+  const ageM = basis?.ageMonths;
+  if (ageM === null || ageM === undefined) {
+    return {
+      ready: false,
+      calcDose: '待录出生日期',
+      rampDose: '待录出生日期',
+      fullDose: '待录出生日期',
+      extraNote: ''
+    };
+  }
+  if (ageM < 24) {
+    const tier = TALL_VEN_TIERS[0];
+    const rampStr = `${tier.rampMg} mg`;
+    const fullStr = `${tier.fullMg} mg`;
+    return {
+      ready: true,
+      tier,
+      calcDose: hasRampDay ? `${tier.rampMg}→${tier.fullMg} mg` : fullStr,
+      rampDose: rampStr,
+      fullDose: fullStr,
+      extraNote: hasRampDay
+        ? `适用${tier.label}档：首日爬坡 ${rampStr}，次日起全量 ${fullStr}`
+        : `适用${tier.label}档：全量 ${fullStr}`
+    };
+  }
+  const wKg = Number(basis?.weightKg);
+  if (!(wKg > 0)) {
+    return {
+      ready: false,
+      calcDose: '待录身高体重',
+      rampDose: '待录身高体重',
+      fullDose: '待录身高体重',
+      extraNote: ''
+    };
+  }
+  const tier = TALL_VEN_TIERS.slice(1).find((t) => !Number.isFinite(t.maxKgExclusive) || wKg < t.maxKgExclusive)
+    || TALL_VEN_TIERS[TALL_VEN_TIERS.length - 1];
+  const rampStr = `${tier.rampMg} mg`;
+  const fullStr = `${tier.fullMg} mg`;
+  return {
+    ready: true,
+    tier,
+    calcDose: hasRampDay ? `${tier.rampMg}→${tier.fullMg} mg` : fullStr,
+    rampDose: rampStr,
+    fullDose: fullStr,
+    extraNote: hasRampDay
+      ? `适用${tier.label}档：首日爬坡 ${rampStr}，次日起全量 ${fullStr}`
+      : `适用${tier.label}档：全量 ${fullStr}`
+  };
+}
+
+export function computeSingleTemplateDose(tpl, basis = {}) {
   const calcType = tpl.calcType || 'bsa';
   const unit = tpl.unit || '';
 
@@ -1285,6 +1793,16 @@ export function computeSingleTemplateDose(tpl, basis) {
       (t) => basis.ageMonths >= t.minMonths && basis.ageMonths < t.maxMonthsExclusive
     ) || IT_DOSE_TIERS[IT_DOSE_TIERS.length - 1];
     return { calcDose: tier.compact, extraNote: `适用 ${tier.band} 档` };
+  }
+
+  if (calcType === 'weight_age_ven_tall') {
+    const venRes = computeTallVenTierDose(basis, Boolean(tpl.hasRampDay));
+    return {
+      calcDose: venRes.calcDose,
+      rampDose: venRes.rampDose,
+      fullDose: venRes.fullDose,
+      extraNote: venRes.extraNote
+    };
   }
 
   if (calcType === 'fixed') {
@@ -1300,6 +1818,10 @@ export function computeSingleTemplateDose(tpl, basis) {
       return { calcDose: '待录身高体重', extraNote: '' };
     }
     const raw = Number(tpl.unitDose) * basis.weightKg;
+    if (tpl.maxDose !== null && tpl.maxDose !== undefined && raw > Number(tpl.maxDose)) {
+      const capped = formatDoseNumber(Number(tpl.maxDose), unit);
+      return { calcDose: `${capped}${unit ? ` ${unit}` : ''}`, extraNote: '已达极量' };
+    }
     return { calcDose: `${formatDoseNumber(raw, unit)}${unit ? ` ${unit}` : ''}`, extraNote: '' };
   }
 
@@ -1337,27 +1859,115 @@ export function computeSingleTemplateDose(tpl, basis) {
     return { calcDose: '待录身高体重', extraNote: '' };
   }
   const raw = Number(tpl.unitDose) * basis.bsa;
-  if (calcType === 'bsa_cap' && tpl.maxDose !== null && tpl.maxDose !== undefined && raw > Number(tpl.maxDose)) {
+  if ((calcType === 'bsa_cap' || (tpl.maxDose !== null && tpl.maxDose !== undefined)) && tpl.maxDose !== null && tpl.maxDose !== undefined && raw > Number(tpl.maxDose)) {
     const capped = formatDoseNumber(Number(tpl.maxDose), unit);
     return { calcDose: `${capped}${unit ? ` ${unit}` : ''}`, extraNote: '已达极量' };
   }
   return { calcDose: `${formatDoseNumber(raw, unit)}${unit ? ` ${unit}` : ''}`, extraNote: '' };
 }
 
-export function isHdMtxStage(stageId) {
-  return /^(?:a|b|nr)_hdmtx\d+$/.test(String(stageId || ''));
+/**
+ * 标准单量（unitDose）修改后的实时剂量预览与标准文案同步生成（docs/02 v5.0 第 3 节 16 & docs/03 C1）
+ */
+export function previewColumnDoseByUnitDose(col, newUnitDose, basis = {}) {
+  const numUnit = Number(newUnitDose);
+  if (!col || !Number.isFinite(numUnit) || numUnit <= 0) {
+    return null;
+  }
+  const nextTpl = { ...col, unitDose: numUnit };
+  const { calcDose, extraNote } = computeSingleTemplateDose(nextTpl, basis);
+
+  let nextStandard = String(col.standard || '').trim();
+  const unitLabel = col.unit || '';
+  const perBasis = col.calcType === 'weight_kg' ? '/kg' : (col.calcType === 'fixed' ? '' : '/m²');
+  if (nextStandard && /^[0-9]+(?:\.[0-9]+)?/.test(nextStandard)) {
+    nextStandard = nextStandard.replace(/^[0-9]+(?:\.[0-9]+)?/, String(numUnit));
+  } else {
+    nextStandard = `${numUnit}${unitLabel ? ` ${unitLabel}` : ''}${perBasis}`;
+  }
+
+  return {
+    unitDose: numUnit,
+    standard: nextStandard,
+    actualDose: calcDose,
+    extraNote
+  };
 }
 
 /**
- * HD-MTX 校正内生肌酐清除率计算器（表 5.4.4.1 / 9.3.5.1：Y = 实际报告值 × 1.73 / BSA）
+ * 化疗矩阵列级「标准单量 (unitDose)」修改实时重算整列未执行剂量（docs/02 v5.0 第 3 节 16 & docs/03 C1）
+ * - 更新 col.unitDose、col.standard、col.actualDose，并将 col.doseCustomized 置为 false（后续仍随身高体重自动联动）
+ * - 自动更新该列所有 status === 'pending' && !customized 的单元格剂量；严格锁定 status === 'done' 与 customized === true 的单元格
  */
-export function calcCorrectedCcr(rawCcr, bsa) {
+export function recalculateColumnByUnitDose(plan, colId, newUnitDose, options = {}) {
+  if (!plan || !colId) return { plan, updatedCellCount: 0, preview: null };
+  const targetCol = (plan.columns || []).find((c) => c.colId === colId);
+  if (!targetCol) return { plan, updatedCellCount: 0, preview: null };
+
+  const preview = previewColumnDoseByUnitDose(targetCol, newUnitDose, plan.basis || {});
+  if (!preview) {
+    throw new Error('请输入大于 0 的有效标准单量数值');
+  }
+
+  const finalStandard = options.newStandard && String(options.newStandard).trim()
+    ? String(options.newStandard).trim()
+    : preview.standard;
+
+  const nextColumns = (plan.columns || []).map((c) => {
+    if (c.colId !== colId) return c;
+    const baseNote = options.note !== undefined ? String(options.note).trim() : (c.note || '');
+    return {
+      ...c,
+      unitDose: preview.unitDose,
+      standard: finalStandard,
+      actualDose: preview.actualDose,
+      doseCustomized: false,
+      note: baseNote
+    };
+  });
+
+  let updatedCellCount = 0;
+  const nextCells = (plan.cells || []).map((cell) => {
+    if (!cell || cell.colId !== colId) return cell;
+    if (cell.status === 'done' || cell.customized) return cell;
+    updatedCellCount += 1;
+    return {
+      ...cell,
+      dose: preview.actualDose
+    };
+  });
+
+  return {
+    plan: {
+      ...plan,
+      generatedAt: nowISO(),
+      columns: nextColumns,
+      cells: nextCells
+    },
+    updatedCellCount,
+    preview: {
+      ...preview,
+      standard: finalStandard
+    }
+  };
+}
+
+export function isHdMtxStage(stageId) {
+  return /hdmtx\d+$/i.test(String(stageId || ''));
+}
+
+/**
+ * HD-MTX 校正内生肌酐清除率计算器（支持 5 g/m² 与低危 3 g/m² 两种标准剂量提示）
+ */
+export function calcCorrectedCcr(rawCcr, bsa, stdDoseGPerM2 = 5) {
   const raw = Number(rawCcr);
   const b = Number(bsa);
+  const stdG = Number(stdDoseGPerM2) > 0 ? Number(stdDoseGPerM2) : 5;
   if (!Number.isFinite(raw) || raw <= 0 || !Number.isFinite(b) || b <= 0) {
     return null;
   }
   const correctedCcr = Math.round(((raw * 1.73) / b) * 10) / 10;
+  const fmtG = (r) => (stdG * r).toFixed(2);
   if (correctedCcr > 85) {
     return {
       rawCcr: raw,
@@ -1367,7 +1977,7 @@ export function calcCorrectedCcr(rawCcr, bsa) {
       ratio: 1.0,
       warn: false,
       danger: false,
-      advice: '校正 CCR > 85 ml/min/1.73m²：肾功能正常，给 100% 标准剂量（5 g/m²）'
+      advice: `校正 CCR > 85 ml/min/1.73m²：肾功能正常，给 100% 标准剂量（${stdG} g/m²）`
     };
   }
   if (correctedCcr >= 70) {
@@ -1379,7 +1989,7 @@ export function calcCorrectedCcr(rawCcr, bsa) {
       ratio: 0.8,
       warn: true,
       danger: false,
-      advice: '校正 CCR 70–85：按表 5.4.4.1 调整起始 HD-MTX 剂量为 80%（4.00 g/m²）'
+      advice: `校正 CCR 70–85：按方案肾功调量表调整起始 HD-MTX 剂量为 80%（${fmtG(0.8)} g/m²）`
     };
   }
   if (correctedCcr >= 55) {
@@ -1391,7 +2001,7 @@ export function calcCorrectedCcr(rawCcr, bsa) {
       ratio: 0.7,
       warn: true,
       danger: false,
-      advice: '校正 CCR 55–70：按表 5.4.4.1 调整起始 HD-MTX 剂量为 70%（3.50 g/m²）'
+      advice: `校正 CCR 55–70：按方案肾功调量表调整起始 HD-MTX 剂量为 70%（${fmtG(0.7)} g/m²）`
     };
   }
   if (correctedCcr >= 40) {
@@ -1403,7 +2013,7 @@ export function calcCorrectedCcr(rawCcr, bsa) {
       ratio: 0.5,
       warn: true,
       danger: false,
-      advice: '校正 CCR 40–55：按表 5.4.4.1 调整起始 HD-MTX 剂量为 50%（2.50 g/m²）'
+      advice: `校正 CCR 40–55：按方案肾功调量表调整起始 HD-MTX 剂量为 50%（${fmtG(0.5)} g/m²）`
     };
   }
   if (correctedCcr >= 20) {
@@ -1415,7 +2025,7 @@ export function calcCorrectedCcr(rawCcr, bsa) {
       ratio: 0.4,
       warn: true,
       danger: true,
-      advice: '校正 CCR 20–40：按表 5.4.4.1 调整起始 HD-MTX 剂量为 40%（2.00 g/m²），12-16h早测浓度'
+      advice: `校正 CCR 20–40：按方案肾功调量表调整起始 HD-MTX 剂量为 40%（${fmtG(0.4)} g/m²），12-16h早测浓度`
     };
   }
   return {
@@ -1431,11 +2041,11 @@ export function calcCorrectedCcr(rawCcr, bsa) {
 }
 
 /**
- * 计算某张矩阵用药表的参考起始日与标准天数（用于展开全阶段每日及顺延更新 dayLabel）
+ * 计算某张矩阵用药表的参考起始日与标准天数
  */
-export function resolveMatrixPlanDateBounds(stageEntry, stage, cycleKey = null, fallbackDate = todayStr()) {
+export function resolveMatrixPlanDateBounds(stageEntry, stage, cycleKey = null, fallbackDate = todayStr(), patient = null) {
   const schedule = stageEntry && stage && parseYMD(stageEntry.startDate)
-    ? resolveSubCycleSchedule(stageEntry, stage)
+    ? resolveSubCycleSchedule(stageEntry, stage, patient)
     : [];
   let baseStartDate = stageEntry?.startDate || fallbackDate;
   let totalDays = Number(stage?.durationDays) || 14;
@@ -1446,31 +2056,31 @@ export function resolveMatrixPlanDateBounds(stageEntry, stage, cycleKey = null, 
       baseStartDate = hit.effectiveStartDate;
       totalDays = Number(hit.days) || totalDays;
     }
-  } else if (stage?.id === 'interim') {
-    totalDays = 21;
-  } else if (stage?.id === 'maint1') {
-    totalDays = 28;
-  } else if (stage?.id === 'maint2') {
-    totalDays = cycleKey === 'c8' ? 42 : 56;
+  } else if (stage?.cycleConfig) {
+    const eff = getEffectiveCycleConfig(stage, patient);
+    const cNum = Number(String(cycleKey || 'c1').replace(/^c/i, '')) || 1;
+    totalDays = eff.cycleDaysList[Math.min(eff.cycleDaysList.length - 1, Math.max(0, cNum - 1))] || totalDays;
+  } else if (Array.isArray(stage?.subCycles) && stage.subCycles.some((sc) => String(sc?.id || '').startsWith('c'))) {
+    const hitSc = stage.subCycles.find((sc) => sc.id === cycleKey) || stage.subCycles[0];
+    totalDays = Number(hitSc?.days) || 21;
   }
 
   return { baseStartDate, totalDays, schedule };
 }
 
 /**
- * 为指定阶段（及可选 cycleKey）自动生成 v4 化疗临床执行矩阵表（columns[] + cells[]，docs/02 v4.0 2.5）
+ * 为指定阶段（及可选 cycleKey）自动生成 v5 化疗临床执行矩阵表（columns[] + cells[]）
  */
 export function generateChemoPlanForStage(patient, stageEntry, stage, protocol, cycleKey = null, refDate = todayStr()) {
   if (!patient || !stage) return null;
-  const effectiveCycleKey = (stage.id === 'interim' || stage.id === 'maint1' || stage.id === 'maint2')
-    ? (cycleKey || getDefaultCycleKeyForStage(stageEntry, stage, refDate))
+  const effectiveCycleKey = isMultiCycleChemoStage(stage)
+    ? (cycleKey || getDefaultCycleKeyForStage(stageEntry, stage, refDate, patient))
     : null;
 
-  const templates = resolveStageChemoTemplates(stage, effectiveCycleKey);
+  const templates = resolveStageChemoTemplates(stage, effectiveCycleKey, patient);
   const startFallback = stageEntry?.startDate || patient.enrollDate || refDate;
-  const { baseStartDate, schedule } = resolveMatrixPlanDateBounds(stageEntry, stage, effectiveCycleKey, startFallback);
+  const { baseStartDate, schedule } = resolveMatrixPlanDateBounds(stageEntry, stage, effectiveCycleKey, startFallback, patient);
 
-  // 对无 cycleKey 但含 subCycles 的阶段（如 reind W19/W20/W21），支持按 subStarts 偏移对应周内给药日
   const resolveOffsetDate = (dayOffset) => {
     const off = Number(dayOffset);
     if (off === 0) return baseStartDate;
@@ -1488,7 +2098,9 @@ export function generateChemoPlanForStage(patient, stageEntry, stage, protocol, 
   const cells = [];
 
   templates.forEach((tpl, colIdx) => {
-    const { calcDose, extraNote } = computeSingleTemplateDose(tpl, basis);
+    const doseRes = computeSingleTemplateDose(tpl, basis);
+    const { calcDose, extraNote } = doseRes;
+    const hasRampDay = Boolean(tpl.calcType === 'weight_age_ven_tall' && tpl.hasRampDay);
     const mergedNote = [extraNote, tpl.note || ''].filter(Boolean).join('；');
     const colId = tpl.id || `${stage.id}_col_${colIdx + 1}`;
 
@@ -1502,6 +2114,7 @@ export function generateChemoPlanForStage(patient, stageEntry, stage, protocol, 
       unit: tpl.unit || '',
       maxDose: tpl.maxDose ?? null,
       blinaConfig: tpl.blinaConfig || null,
+      hasRampDay,
       route: tpl.route || '',
       dnrMgPerM2: tpl.dnrMgPerM2 != null ? Number(tpl.dnrMgPerM2) : null,
       isOralRoutine: isOralRoutineDrug(tpl),
@@ -1515,33 +2128,41 @@ export function generateChemoPlanForStage(patient, stageEntry, stage, protocol, 
       const eDay = Number(tpl.endDay) || sDay;
       for (let dOff = sDay; dOff <= eDay; dOff++) {
         const cellDate = resolveOffsetDate(dOff);
+        const isRampFirstDay = hasRampDay && dOff === sDay;
+        const cellDose = hasRampDay
+          ? (isRampFirstDay ? doseRes.rampDose : doseRes.fullDose)
+          : calcDose;
         cells.push({
           id: genId('cell'),
           colId,
           date: cellDate,
           dayLabel: dOff === 0 ? 'D0' : `D${dOff}`,
-          dose: calcDose,
+          dose: cellDose,
           status: 'pending',
           customized: false,
-          note: ''
+          note: isRampFirstDay ? '首日半量爬坡' : ''
         });
       }
     } else {
       const daysArr = Array.isArray(tpl.days) ? tpl.days : [1];
-      for (const rawOff of daysArr) {
+      daysArr.forEach((rawOff, idx) => {
         const dOff = Number(rawOff);
         const cellDate = resolveOffsetDate(dOff);
+        const isRampFirstDay = hasRampDay && idx === 0;
+        const cellDose = hasRampDay
+          ? (isRampFirstDay ? doseRes.rampDose : doseRes.fullDose)
+          : calcDose;
         cells.push({
           id: genId('cell'),
           colId,
           date: cellDate,
           dayLabel: dOff === 0 ? 'D0' : `D${dOff}`,
-          dose: calcDose,
+          dose: cellDose,
           status: 'pending',
           customized: false,
-          note: ''
+          note: isRampFirstDay ? '首日半量爬坡' : ''
         });
-      }
+      });
     }
   });
 
@@ -1567,36 +2188,56 @@ export function generateChemoPlanForStage(patient, stageEntry, stage, protocol, 
 }
 
 /**
- * 按最新身高体重重算某张矩阵用药表中未执行且未手调的列与格（绝不改动 status==='done' 或 customized===true）
+ * 按最新身高体重重算某张矩阵用药表中未执行且未手调的列与格（保留医生已修改的 col.unitDose，严格锁定 status==='done' 或 customized===true）
  */
 export function recalculatePendingChemoItems(existingPlan, patient, stageEntry, stage, protocol, options = {}) {
   const { includeCustomized = false, refDate = todayStr() } = options;
   if (!existingPlan || !patient) return existingPlan;
 
   const basis = getChemoBasis(patient, refDate);
-  const templates = stage ? resolveStageChemoTemplates(stage, existingPlan.cycleKey) : [];
+  const templates = stage ? resolveStageChemoTemplates(stage, existingPlan.cycleKey, patient) : [];
   const tplById = new Map(templates.map((t) => [t.id, t]));
   const tplByDrug = new Map(templates.map((t) => [t.drug, t]));
+  const doseMetaByColId = new Map();
 
   const nextColumns = (existingPlan.columns || []).map((col) => {
     if (col.doseCustomized && !includeCustomized) {
       return col;
     }
-    const tplSource = tplById.get(col.colId) || tplByDrug.get(col.drug) || col;
-    if (!tplSource || (col.calcType === 'fixed' && col.unitDose == null && !tplById.has(col.colId))) {
+    const baseTpl = tplById.get(col.colId) || tplByDrug.get(col.drug) || null;
+    if (!baseTpl && col.calcType === 'fixed' && col.unitDose == null) {
       return col;
     }
-    const { calcDose, extraNote } = computeSingleTemplateDose(tplSource, basis);
+    const tplSource = {
+      ...(baseTpl || {}),
+      ...col,
+      unitDose: col.unitDose !== null && col.unitDose !== undefined ? col.unitDose : baseTpl?.unitDose,
+      maxDose: col.maxDose !== undefined ? col.maxDose : baseTpl?.maxDose,
+      hasRampDay: col.hasRampDay !== undefined ? Boolean(col.hasRampDay) : Boolean(baseTpl?.hasRampDay),
+      blinaConfig: col.blinaConfig || baseTpl?.blinaConfig || null
+    };
+    const doseRes = computeSingleTemplateDose(tplSource, basis);
+    doseMetaByColId.set(col.colId, { doseRes, hasRampDay: Boolean(tplSource.hasRampDay) });
     const nextNote = col.doseCustomized
       ? col.note
-      : ([extraNote, tplSource.note || col.note || ''].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join('；'));
+      : ([doseRes.extraNote, baseTpl?.note || col.note || ''].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join('；'));
     return {
       ...col,
-      actualDose: calcDose,
+      hasRampDay: Boolean(tplSource.hasRampDay),
+      actualDose: doseRes.calcDose,
       doseCustomized: false,
       note: nextNote
     };
   });
+
+  // 定位含首日爬坡列的首个给药日单元格 ID
+  const firstCellIdByColId = new Map();
+  for (const cell of existingPlan.cells || []) {
+    if (!cell?.colId) continue;
+    if (!firstCellIdByColId.has(cell.colId)) {
+      firstCellIdByColId.set(cell.colId, cell.id);
+    }
+  }
 
   const colById = new Map(nextColumns.map((c) => [c.colId, c]));
   const nextCells = (existingPlan.cells || []).map((cell) => {
@@ -1610,9 +2251,15 @@ export function recalculatePendingChemoItems(existingPlan, patient, stageEntry, 
     if (!col || (col.doseCustomized && !includeCustomized)) {
       return cell;
     }
+    const meta = doseMetaByColId.get(col.colId);
+    let nextDose = col.actualDose;
+    if (meta && col.calcType === 'weight_age_ven_tall' && meta.hasRampDay) {
+      const isFirst = firstCellIdByColId.get(col.colId) === cell.id;
+      nextDose = isFirst ? meta.doseRes.rampDose : meta.doseRes.fullDose;
+    }
     return {
       ...cell,
-      dose: col.actualDose,
+      dose: nextDose,
       customized: false
     };
   });
@@ -1627,22 +2274,20 @@ export function recalculatePendingChemoItems(existingPlan, patient, stageEntry, 
 }
 
 /**
- * 身高体重变更自动重算患者当前开放阶段的全部 chemoPlans（docs/02 v4.0 第 3 节 syncOpenChemoPlansWithMeasurements）
- * - 更新当前开放阶段 chemoPlans 的 basis、未手调列的 actualDose，以及所有 status==='pending' && !customized 格的 dose
- * - 严格锁定 status==='done'、customized===true 以及所有已闭合历史阶段
+ * 身高体重变更自动重算患者当前开放阶段的全部 chemoPlans
  */
-export function syncOpenChemoPlansWithMeasurements(patient, protocol = null, refDate = todayStr()) {
+export function syncOpenChemoPlansWithMeasurements(patient, protocolOrMap = null, refDate = todayStr()) {
   if (!patient || patient.archived) return { patient, updatedPlanCount: 0, updatedCellCount: 0 };
   const openEntry = deriveCurrentStageEntry(patient);
   if (!openEntry) return { patient, updatedPlanCount: 0, updatedCellCount: 0 };
 
+  const protocol = getPatientProtocol(patient, protocolOrMap);
   const stage = protocol?.stagesById?.[openEntry.stageId] || null;
   let updatedPlanCount = 0;
   let updatedCellCount = 0;
 
   const nextPlans = (patient.chemoPlans || []).map((cp) => {
     if (!cp || cp.stageId !== openEntry.stageId) return cp;
-    // 多周期开放阶段中已 100% 完成给药的往期周期（如 interim c1–c3）整体锁定，不覆写 basis 与表头实际剂量
     if (Array.isArray(cp.cells) && cp.cells.length > 0 && cp.cells.every((c) => c.status === 'done')) {
       return cp;
     }
@@ -1664,7 +2309,7 @@ export function syncOpenChemoPlansWithMeasurements(patient, protocol = null, ref
 }
 
 /**
- * 未用药顺延 N 天（docs/02 v4.0 第 3 节 shiftPendingChemoCells）
+ * 未用药顺延 N 天
  */
 export function shiftPendingChemoCells(plan, fromDate, deltaDays, baseStartDate = null) {
   const shift = Math.round(Number(deltaDays));
@@ -1716,13 +2361,10 @@ export function shiftPendingChemoCells(plan, fromDate, deltaDays, baseStartDate 
   };
 }
 
-/**
- * 确保患者在指定阶段（及默认周期）拥有初始化疗矩阵表；若已存在则不重复创建
- */
 export function ensureStageChemoPlan(patient, stageEntry, stage, protocol, refDate = todayStr()) {
   if (!patient || !stage) return patient;
   patient.chemoPlans = Array.isArray(patient.chemoPlans) ? patient.chemoPlans : [];
-  const defaultCycleKey = getDefaultCycleKeyForStage(stageEntry, stage, refDate);
+  const defaultCycleKey = getDefaultCycleKeyForStage(stageEntry, stage, refDate, patient);
   const exists = patient.chemoPlans.some(
     (cp) => cp && cp.stageId === stage.id && (cp.cycleKey || null) === (defaultCycleKey || null)
   );
@@ -1735,9 +2377,6 @@ export function ensureStageChemoPlan(patient, stageEntry, stage, protocol, refDa
   return patient;
 }
 
-/**
- * 三唑类抗真菌药联动判定
- */
 export function isTriazoleDrugName(drugName = '') {
   return TRIAZOLE_DRUG_REGEX.test(String(drugName || ''));
 }
@@ -1765,7 +2404,7 @@ export function getActiveTriazoleTreatments(patient, today = todayStr()) {
   return hits;
 }
 
-export function stageHasVenOrVcr(protocolOrStage, stageIdOrPlan = null, cycleKey = null, maybeChemoPlan = null) {
+export function stageHasVenOrVcr(protocolOrStage, stageIdOrPlan = null, cycleKey = null, maybeChemoPlan = null, patient = null) {
   let stage = null;
   let effCycleKey = cycleKey;
   let chemoPlan = maybeChemoPlan;
@@ -1801,7 +2440,7 @@ export function stageHasVenOrVcr(protocolOrStage, stageIdOrPlan = null, cycleKey
   }
 
   if (stage) {
-    const cycleTpls = resolveStageChemoTemplates(stage, effCycleKey);
+    const cycleTpls = resolveStageChemoTemplates(stage, effCycleKey, patient);
     for (const t of cycleTpls) {
       if (t.drugTag === 'VEN') hasVen = true;
       if (t.drugTag === 'VCR') hasVcr = true;
@@ -1812,7 +2451,7 @@ export function stageHasVenOrVcr(protocolOrStage, stageIdOrPlan = null, cycleKey
 }
 
 /**
- * 柔红霉素（DNR）累积剂量统计（基于 v4 矩阵 columns[].dnrMgPerM2 与 cells[]，兼容旧 items[]）
+ * 柔红霉素（DNR）累积剂量统计（跨方案汇总全部 chemoPlans 中的 dnrMgPerM2，含低危转入中高危前历史 DNR 累积）
  */
 const FALLBACK_INTERIM_STAGE = {
   id: 'interim',
@@ -1828,17 +2467,18 @@ const FALLBACK_INTERIM_STAGE = {
   ]
 };
 
-export function computeCumulativeDnr(patient, protocol = null, today = todayStr()) {
+export function computeCumulativeDnr(patient, protocolsOrSingle = null, today = todayStr()) {
   let executedMgM2 = 0;
   let plannedMgM2 = 0;
   const plannedStageIds = new Set();
-  const plannedInterimCycles = new Set();
+  const plannedStageCycles = new Map();
 
   for (const cp of patient?.chemoPlans || []) {
     if (!cp) continue;
     plannedStageIds.add(cp.stageId);
-    if (cp.stageId === 'interim' && cp.cycleKey) {
-      plannedInterimCycles.add(cp.cycleKey);
+    if (cp.cycleKey) {
+      if (!plannedStageCycles.has(cp.stageId)) plannedStageCycles.set(cp.stageId, new Set());
+      plannedStageCycles.get(cp.stageId).add(cp.cycleKey);
     }
 
     if (Array.isArray(cp.columns) && Array.isArray(cp.cells)) {
@@ -1874,22 +2514,27 @@ export function computeCumulativeDnr(patient, protocol = null, today = todayStr(
   let hasUnplannedDnrHistory = false;
   for (const sh of patient?.stageHistory || []) {
     if (!sh) continue;
-    if (sh.stageId === 'pvdl' && !plannedStageIds.has('pvdl')) {
+    const stDef = resolveStageMeta(sh.stageId, sh.protocolId, patient, protocolsOrSingle);
+    const hasSingleDnr = Array.isArray(stDef?.chemoTemplates)
+      && stDef.chemoTemplates.some((t) => Number(t?.dnrMgPerM2) > 0);
+
+    if ((hasSingleDnr || sh.stageId === 'pvdl' || sh.stageId === 'lr_vdlp' || sh.stageId === 't_nonetp_ind') && !plannedStageIds.has(sh.stageId)) {
       hasUnplannedDnrHistory = true;
-    } else if (sh.stageId === 'interim') {
+    } else if (sh.stageId === 'interim' || sh.stageId === 't_etp_interim') {
+      const cycSet = plannedStageCycles.get(sh.stageId) || new Set();
       if (!isOpenDate(sh.endDate)) {
         for (const dnrCk of ['c1', 'c3', 'c5']) {
-          if (!plannedInterimCycles.has(dnrCk)) {
+          if (!cycSet.has(dnrCk)) {
             hasUnplannedDnrHistory = true;
           }
         }
       } else {
-        const interimDef = protocol?.stagesById?.interim || FALLBACK_INTERIM_STAGE;
-        const sched = resolveSubCycleSchedule(sh, interimDef);
+        const interimDef = stDef?.subCycles ? stDef : FALLBACK_INTERIM_STAGE;
+        const sched = resolveSubCycleSchedule(sh, interimDef, patient);
         for (const sc of sched) {
           if ((sc.id === 'c1' || sc.id === 'c3' || sc.id === 'c5') && parseYMD(sc.effectiveStartDate)) {
             const started = (diffDays(sc.effectiveStartDate, today) ?? -1) >= 0;
-            if (started && !plannedInterimCycles.has(sc.id)) {
+            if (started && !cycSet.has(sc.id)) {
               hasUnplannedDnrHistory = true;
             }
           }
@@ -1909,24 +2554,27 @@ export function computeCumulativeDnr(patient, protocol = null, today = todayStr(
 }
 
 /**
- * 上一次 HD-MTX 浓度与调量结论自动带出
+ * 上一次 HD-MTX 浓度与调量结论自动带出（支持全部三方案 HD-MTX 及低危升级转入患者）
  */
-const PREV_HDMTX_MAP = {
-  a_hdmtx2: 'a_hdmtx1',
-  a_hdmtx3: 'a_hdmtx2',
-  b_hdmtx2: 'b_hdmtx1',
-  b_hdmtx3: 'b_hdmtx2',
-  nr_hdmtx2: 'nr_hdmtx1',
-  nr_hdmtx3: 'nr_hdmtx2',
-  nr_hdmtx4: 'nr_hdmtx3'
-};
+export function getPreviousMtxMonitor(patient, currentStageId, protocolsOrSingle = null) {
+  const mMatch = /^(.+_hdmtx)(\d+)$/i.exec(String(currentStageId || ''));
+  if (!mMatch) return null;
 
-export function getPreviousMtxMonitor(patient, currentStageId, protocol = null) {
-  const prevStageId = PREV_HDMTX_MAP[currentStageId];
-  if (!prevStageId) return null;
-  const plans = (patient?.chemoPlans || []).filter((cp) => cp && cp.stageId === prevStageId && cp.mtxMonitor);
-  if (plans.length === 0) return null;
-  const prevPlan = plans[plans.length - 1];
+  let candidatePlans = [];
+  const curNum = Number(mMatch[2]);
+  if (curNum > 1) {
+    const prevStageId = `${mMatch[1]}${curNum - 1}`;
+    candidatePlans = (patient?.chemoPlans || []).filter((cp) => cp && cp.stageId === prevStageId && cp.mtxMonitor);
+  }
+  if (candidatePlans.length === 0) {
+    // 兼容低危转入中高危后首次 HD-MTX（如已有 lr_hdmtx1/2 记录）
+    candidatePlans = (patient?.chemoPlans || []).filter(
+      (cp) => cp && cp.stageId !== currentStageId && isHdMtxStage(cp.stageId) && cp.mtxMonitor
+    );
+  }
+  if (candidatePlans.length === 0) return null;
+
+  const prevPlan = candidatePlans[candidatePlans.length - 1];
   const m = prevPlan.mtxMonitor;
   const hasContent = m && (
     m.c20h != null ||
@@ -1936,16 +2584,14 @@ export function getPreviousMtxMonitor(patient, currentStageId, protocol = null) 
     Boolean(String(m.nextAdjust || '').trim())
   );
   if (!hasContent) return null;
+  const stMeta = resolveStageMeta(prevPlan.stageId, null, patient, protocolsOrSingle);
   return {
-    stageId: prevStageId,
-    stageName: protocol?.stagesById?.[prevStageId]?.name || prevStageId,
+    stageId: prevPlan.stageId,
+    stageName: stMeta?.name || prevPlan.stageId,
     mtxMonitor: m
   };
 }
 
-/**
- * 14 天备份提醒判定（按本地日期比对）
- */
 export function checkBackupStatus(patientsCount, lastBackupAt, today = todayStr()) {
   if (!patientsCount || patientsCount <= 0) {
     return { needReminder: false, neverBackedUp: false, daysSince: 0, lastDate: null };
@@ -1998,9 +2644,9 @@ export function formatRelativeDays(daysAway) {
   return `${daysAway} 天后`;
 }
 
-export function calcExpectedStageEndDate(stageEntry, stage, today = todayStr()) {
+export function calcExpectedStageEndDate(stageEntry, stage, today = todayStr(), patient = null) {
   if (!stageEntry || !stage || !parseYMD(stageEntry.startDate)) return null;
-  const prog = deriveStageProgress(stageEntry, stage, today);
+  const prog = deriveStageProgress(stageEntry, stage, today, patient);
   if (prog && prog.expectedEnd) {
     return prog.expectedEnd;
   }
@@ -2008,12 +2654,13 @@ export function calcExpectedStageEndDate(stageEntry, stage, today = todayStr()) 
 }
 
 /**
- * 下一预计节点推导（自动跳过 evalResults 中已完成的评估点；同日合并节点仅展示尚未完成项，docs/02 v4.0 第 3 节）
+ * 下一预计节点推导
  */
-export function deriveNextNode(patient, protocol, today = todayStr()) {
+export function deriveNextNode(patient, protocolsOrSingle, today = todayStr()) {
   if (!patient || patient.archived === true) return null;
   const currentEntry = deriveCurrentStageEntry(patient);
   if (!currentEntry || !currentEntry.startDate) return null;
+  const protocol = getPatientProtocol(patient, protocolsOrSingle);
   const stage = protocol?.stagesById?.[currentEntry.stageId];
   if (!stage) return null;
 
@@ -2038,7 +2685,7 @@ export function deriveNextNode(patient, protocol, today = todayStr()) {
     }
   }
 
-  const endDate = calcExpectedStageEndDate(currentEntry, stage, today);
+  const endDate = calcExpectedStageEndDate(currentEntry, stage, today, patient);
   if (!endDate) return null;
   const daysAway = diffDays(today, endDate);
   const overdue = daysAway !== null && daysAway < 0;
@@ -2060,15 +2707,44 @@ export function deriveNextNode(patient, protocol, today = todayStr()) {
 export const calcNextMilestone = deriveNextNode;
 
 export function deriveBranchLabel(patient) {
-  if (patient.randomized === true) {
-    if (patient.arm === 'A') return 'A组';
-    if (patient.arm === 'B') return 'B组';
-    return '已随机·待分组';
+  const pid = patient?.protocolId || DEFAULT_PROTOCOL_ID;
+
+  if (pid === LR_PROTOCOL_ID) {
+    const parts = ['低危主线'];
+    if (patient?.protocolOptions?.lrDidSecondBlina === true) {
+      parts.push('2×Blina14');
+    }
+    if (patient?.protocolOptions?.lrMaint2Mode === 'reduced') {
+      parts.push('减强维持2');
+    }
+    return parts.join(' · ');
   }
-  if (patient.randomized === false) {
-    return '非随机';
+
+  if (pid === TALL_PROTOCOL_ID) {
+    const shIds = (patient?.stageHistory || []).map((s) => String(s?.stageId || ''));
+    if (isTallEtpPatient(patient)) {
+      return 'ETP/near-ETP线';
+    }
+    const br = patient?.protocolOptions?.tNonEtpD46Branch;
+    if (br === 'das' || shIds.includes('t_nonetp_cat_das')) return 'non-ETP · CAT+Das';
+    if (br === 'hht_a' || shIds.includes('t_nonetp_hht_a')) return 'non-ETP · HHT A组(1mg)';
+    if (br === 'hht_b' || shIds.includes('t_nonetp_hht_b')) return 'non-ETP · HHT B组(2mg)';
+    return 'non-ETP · 待D46分流';
   }
-  return '待随机决策';
+
+  // I/HR B-ALL
+  const upgradedSuffix = Array.isArray(patient?.protocolTransitions) && patient.protocolTransitions.length > 0
+    ? '（低危转入）'
+    : '';
+  if (patient?.randomized === true) {
+    if (patient.arm === 'A') return `A组${upgradedSuffix}`;
+    if (patient.arm === 'B') return `B组${upgradedSuffix}`;
+    return `已随机·待分组${upgradedSuffix}`;
+  }
+  if (patient?.randomized === false) {
+    return `非随机${upgradedSuffix}`;
+  }
+  return `待随机决策${upgradedSuffix}`;
 }
 
 export const BRANCH_STAGE_PATHS = {
@@ -2076,32 +2752,149 @@ export const BRANCH_STAGE_PATHS = {
   B: ['pvdl', 'cat_ind', 'b_blina14_1', 'b_hdmtx1', 'b_hdmtx2', 'b_hdmtx3', 'b_blina14_2', 'interim', 'reind', 'maint1', 'maint2'],
   nonrandom: ['pvdl', 'minicvd', 'cat_early', 'nr_hdmtx1', 'nr_hdmtx2', 'nr_hdmtx3', 'nr_hdmtx4', 'interim', 'reind', 'maint1', 'maint2'],
   random_pending: ['pvdl', 'cat_ind', 'interim', 'reind', 'maint1', 'maint2'],
-  undecided: ['pvdl', 'interim', 'reind', 'maint1', 'maint2']
+  undecided: ['pvdl', 'interim', 'reind', 'maint1', 'maint2'],
+  lr_full: ['lr_vdlp', 'lr_cat', 'lr_blina14_1', 'lr_hdmtx1', 'lr_hdmtx2', 'lr_blina14_2', 'lr_reind1', 'lr_interim', 'lr_reind2', 'lr_maint1', 'lr_maint2'],
+  lr_no_blina2: ['lr_vdlp', 'lr_cat', 'lr_blina14_1', 'lr_hdmtx1', 'lr_hdmtx2', 'lr_reind1', 'lr_interim', 'lr_reind2', 'lr_maint1', 'lr_maint2'],
+  lr_omit_reind2: ['lr_vdlp', 'lr_cat', 'lr_blina14_1', 'lr_hdmtx1', 'lr_hdmtx2', 'lr_blina14_2', 'lr_reind1', 'lr_interim', 'lr_maint1', 'lr_maint2'],
+  t_etp: ['t_etp_ind', 't_etp_cat_ind', 't_etp_cat_early', 't_etp_hdmtx1', 't_etp_hdmtx2', 't_etp_hdmtx3', 't_etp_hdmtx4', 't_etp_interim', 't_etp_reind', 't_maint1', 't_maint2'],
+  t_nonetp_das: ['t_nonetp_ind', 't_nonetp_cat_ind', 't_nonetp_cat_das', 't_nonetp_hdmtx1', 't_nonetp_hdmtx2', 't_nonetp_hdmtx3', 't_nonetp_hdmtx4', 't_nonetp_interim', 't_nonetp_reind', 't_maint1', 't_maint2'],
+  t_nonetp_hht_a: ['t_nonetp_ind', 't_nonetp_cat_ind', 't_nonetp_hht_a', 't_nonetp_hdmtx1', 't_nonetp_hdmtx2', 't_nonetp_hdmtx3', 't_nonetp_hdmtx4', 't_nonetp_interim', 't_nonetp_reind', 't_maint1', 't_maint2'],
+  t_nonetp_hht_b: ['t_nonetp_ind', 't_nonetp_cat_ind', 't_nonetp_hht_b', 't_nonetp_hdmtx1', 't_nonetp_hdmtx2', 't_nonetp_hdmtx3', 't_nonetp_hdmtx4', 't_nonetp_interim', 't_nonetp_reind', 't_maint1', 't_maint2']
 };
 
 export function getPatientBranchKey(patient) {
-  const shIds = (patient?.stageHistory || []).map((s) => s.stageId);
-  if (patient?.arm === 'A' || shIds.some((id) => id?.startsWith('a_'))) return 'A';
-  if (patient?.arm === 'B' || shIds.some((id) => id?.startsWith('b_'))) return 'B';
-  if (patient?.randomized === false || shIds.some((id) => id === 'minicvd' || id === 'cat_early' || id?.startsWith('nr_'))) {
+  const pid = patient?.protocolId || DEFAULT_PROTOCOL_ID;
+  const shIds = (patient?.stageHistory || []).map((s) => String(s?.stageId || ''));
+
+  if (pid === LR_PROTOCOL_ID) {
+    if (patient?.protocolOptions?.lrOmitReind2) return 'lr_omit_reind2';
+    if (patient?.protocolOptions?.lrDidSecondBlina === false) return 'lr_no_blina2';
+    return 'lr_full';
+  }
+
+  if (pid === TALL_PROTOCOL_ID) {
+    if (isTallEtpPatient(patient)) {
+      return 't_etp';
+    }
+    const br = patient?.protocolOptions?.tNonEtpD46Branch;
+    if (br === 'hht_a' || shIds.includes('t_nonetp_hht_a')) return 't_nonetp_hht_a';
+    if (br === 'hht_b' || shIds.includes('t_nonetp_hht_b')) return 't_nonetp_hht_b';
+    return 't_nonetp_das';
+  }
+
+  if (patient?.arm === 'A' || shIds.some((id) => id.startsWith('a_'))) return 'A';
+  if (patient?.arm === 'B' || shIds.some((id) => id.startsWith('b_'))) return 'B';
+  if (patient?.randomized === false || shIds.some((id) => id === 'minicvd' || id === 'cat_early' || id.startsWith('nr_'))) {
     return 'nonrandom';
   }
   if (patient?.randomized === true || shIds.includes('cat_ind')) return 'random_pending';
   return 'undecided';
 }
 
-export function inferBranchFromStageSelection(stageId, chosenBranch = 'A') {
+export function inferBranchFromStageSelection(stageId, chosenBranch = 'A', protocolId = DEFAULT_PROTOCOL_ID, extraOptions = {}) {
+  if (protocolId === LR_PROTOCOL_ID || String(stageId || '').startsWith('lr_')) {
+    const skipBlina2 = extraOptions.lrDidSecondBlina === false && stageId !== 'lr_blina14_2';
+    const omitReind2 = extraOptions.lrOmitReind2 === true && stageId !== 'lr_reind2' && !skipBlina2;
+    const key = omitReind2 ? 'lr_omit_reind2' : (skipBlina2 ? 'lr_no_blina2' : 'lr_full');
+    const full = BRANCH_STAGE_PATHS[key];
+    const idx = full.indexOf(stageId);
+    return {
+      branchKey: key,
+      randomized: null,
+      arm: null,
+      tSubtype: null,
+      tNonEtpD46Branch: null,
+      path: idx !== -1 ? full.slice(0, idx + 1) : [stageId]
+    };
+  }
+
+  if (protocolId === TALL_PROTOCOL_ID || String(stageId || '').startsWith('t_')) {
+    if (String(stageId).startsWith('t_etp_')) {
+      const full = BRANCH_STAGE_PATHS.t_etp;
+      const idx = full.indexOf(stageId);
+      return {
+        branchKey: 't_etp',
+        randomized: false,
+        arm: null,
+        tSubtype: 'etp',
+        tNonEtpD46Branch: null,
+        path: idx !== -1 ? full.slice(0, idx + 1) : [stageId]
+      };
+    }
+    if (stageId === 't_nonetp_ind' || stageId === 't_nonetp_cat_ind') {
+      const base = ['t_nonetp_ind', 't_nonetp_cat_ind'];
+      return {
+        branchKey: 't_nonetp_pending',
+        randomized: null,
+        arm: null,
+        tSubtype: 'non_etp',
+        tNonEtpD46Branch: null,
+        path: base.slice(0, base.indexOf(stageId) + 1)
+      };
+    }
+    if (stageId === 't_nonetp_hht_a') {
+      const full = BRANCH_STAGE_PATHS.t_nonetp_hht_a;
+      return {
+        branchKey: 't_nonetp_hht_a',
+        randomized: true,
+        arm: 'A',
+        tSubtype: 'non_etp',
+        tNonEtpD46Branch: 'hht_a',
+        path: full.slice(0, full.indexOf(stageId) + 1)
+      };
+    }
+    if (stageId === 't_nonetp_hht_b') {
+      const full = BRANCH_STAGE_PATHS.t_nonetp_hht_b;
+      return {
+        branchKey: 't_nonetp_hht_b',
+        randomized: true,
+        arm: 'B',
+        tSubtype: 'non_etp',
+        tNonEtpD46Branch: 'hht_b',
+        path: full.slice(0, full.indexOf(stageId) + 1)
+      };
+    }
+    if (stageId === 't_nonetp_cat_das') {
+      const full = BRANCH_STAGE_PATHS.t_nonetp_das;
+      return {
+        branchKey: 't_nonetp_das',
+        randomized: false,
+        arm: null,
+        tSubtype: 'non_etp',
+        tNonEtpD46Branch: 'das',
+        path: full.slice(0, full.indexOf(stageId) + 1)
+      };
+    }
+    // t_nonetp_hdmtx1..4, t_nonetp_interim, t_nonetp_reind, t_maint1, t_maint2
+    const tLine = extraOptions.tLine || chosenBranch || 't_nonetp_das';
+    const isSharedMaint = stageId === 't_maint1' || stageId === 't_maint2';
+    const effKey = isSharedMaint && tLine === 't_etp'
+      ? 't_etp'
+      : (tLine === 't_nonetp_hht_a' ? 't_nonetp_hht_a' : (tLine === 't_nonetp_hht_b' ? 't_nonetp_hht_b' : 't_nonetp_das'));
+    const full = BRANCH_STAGE_PATHS[effKey];
+    const idx = full.indexOf(stageId);
+    return {
+      branchKey: effKey,
+      randomized: effKey === 't_nonetp_hht_a' || effKey === 't_nonetp_hht_b',
+      arm: effKey === 't_nonetp_hht_a' ? 'A' : (effKey === 't_nonetp_hht_b' ? 'B' : null),
+      tSubtype: effKey === 't_etp' ? 'etp' : 'non_etp',
+      tNonEtpD46Branch: effKey === 't_etp' ? null : (effKey === 't_nonetp_hht_a' ? 'hht_a' : (effKey === 't_nonetp_hht_b' ? 'hht_b' : 'das')),
+      path: idx !== -1 ? full.slice(0, idx + 1) : [stageId]
+    };
+  }
+
+  // I/HR B-ALL
   if (stageId === 'pvdl') return { branchKey: 'undecided', randomized: null, arm: null, path: ['pvdl'] };
   if (stageId === 'cat_ind') return { branchKey: 'random_pending', randomized: true, arm: null, path: ['pvdl', 'cat_ind'] };
-  if (stageId.startsWith('a_')) {
+  if (String(stageId).startsWith('a_')) {
     const full = BRANCH_STAGE_PATHS.A;
     return { branchKey: 'A', randomized: true, arm: 'A', path: full.slice(0, full.indexOf(stageId) + 1) };
   }
-  if (stageId.startsWith('b_')) {
+  if (String(stageId).startsWith('b_')) {
     const full = BRANCH_STAGE_PATHS.B;
     return { branchKey: 'B', randomized: true, arm: 'B', path: full.slice(0, full.indexOf(stageId) + 1) };
   }
-  if (stageId === 'minicvd' || stageId === 'cat_early' || stageId.startsWith('nr_')) {
+  if (stageId === 'minicvd' || stageId === 'cat_early' || String(stageId).startsWith('nr_')) {
     const full = BRANCH_STAGE_PATHS.nonrandom;
     return { branchKey: 'nonrandom', randomized: false, arm: null, path: full.slice(0, full.indexOf(stageId) + 1) };
   }
@@ -2116,7 +2909,11 @@ export function inferBranchFromStageSelection(stageId, chosenBranch = 'A') {
   };
 }
 
-export function derivePatient(patient, protocol, today = todayStr()) {
+export function derivePatient(patient, protocolsOrSingle, today = todayStr()) {
+  const protocolId = patient?.protocolId || DEFAULT_PROTOCOL_ID;
+  const protocol = getPatientProtocol(patient, protocolsOrSingle);
+  const protoMeta = PROTOCOL_META_BY_ID[protocolId] || PROTOCOL_META_BY_ID[DEFAULT_PROTOCOL_ID];
+
   const status = deriveStatus(patient);
   const activeAdmission = getActiveAdmission(patient);
   const currentBed = status === 'inpatient' && activeAdmission?.bed ? String(activeAdmission.bed) : null;
@@ -2125,7 +2922,9 @@ export function derivePatient(patient, protocol, today = todayStr()) {
 
   const sortedHistory = sortStageHistory(Array.isArray(patient.stageHistory) ? patient.stageHistory : []);
   const lastStageEntry = sortedHistory.length > 0 ? sortedHistory[sortedHistory.length - 1] : null;
-  const lastStage = lastStageEntry ? (protocol?.stagesById?.[lastStageEntry.stageId] || null) : null;
+  const lastStage = lastStageEntry
+    ? resolveStageMeta(lastStageEntry.stageId, lastStageEntry.protocolId, patient, protocolsOrSingle, lastStageEntry.stageName)
+    : null;
 
   const openCount = sortedHistory.filter((s) => s && isOpenDate(s.endDate)).length;
   const stageAnomaly = status !== 'archived' && (openCount !== 1 || !currentStage);
@@ -2140,23 +2939,38 @@ export function derivePatient(patient, protocol, today = todayStr()) {
   const stageDay = calcStageDay(currentStageEntry, today);
   const enrollDay = calcEnrollDay(patient.enrollDate, today);
   const stageProgress = currentStageEntry && currentStage
-    ? deriveStageProgress(currentStageEntry, currentStage, today)
+    ? deriveStageProgress(currentStageEntry, currentStage, today, patient)
     : null;
-  const nextMilestone = deriveNextNode(patient, protocol, today);
+  const nextMilestone = deriveNextNode(patient, protocolsOrSingle, today);
 
   const complications = Array.isArray(patient.complications) ? patient.complications : [];
   const activeComplications = complications.filter((c) => c && c.status !== 'resolved');
   const activeTriazoles = getActiveTriazoleTreatments(patient, today);
   const measurementStale = checkMeasurementStale(patient, today);
-  const dnrSummary = computeCumulativeDnr(patient, protocol, today);
+  const dnrSummary = computeCumulativeDnr(patient, protocolsOrSingle, today);
 
   const dueOrOverdueTodos = (patient.todos || [])
     .filter((td) => td && !td.done && td.date && (diffDays(today, td.date) ?? 99) <= 0)
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
+  const lrUpgradeAlert = protocolId === LR_PROTOCOL_ID
+    ? checkLrUpgradeAlert(patient, protocol)
+    : null;
+
+  const hasUpgradedFromLr = Array.isArray(patient.protocolTransitions)
+    && patient.protocolTransitions.length > 0;
+
   return {
     patient,
     id: patient.id,
+    protocolId,
+    protocol,
+    protocolShortName: protocol?.shortName || protoMeta.shortName,
+    protocolTabLabel: protocol?.tabLabel || protoMeta.tabLabel,
+    protocolAccentColor: protocol?.accentColor || protoMeta.accentColor,
+    canUpgradeToIhr: protocolId === LR_PROTOCOL_ID,
+    lrUpgradeAlert,
+    hasUpgradedFromLr,
     status,
     statusLabel: STATUS_META[status]?.label || status,
     badgeClass: STATUS_META[status]?.badgeClass || '',
@@ -2192,7 +3006,7 @@ export function applyArchivePatient(patient, finishDate = todayStr()) {
   if (!parseYMD(finishDate)) {
     throw new Error('请填写有效的结疗日期');
   }
-  const next = structuredClone ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
+  const next = typeof structuredClone === 'function' ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
   next.archived = true;
 
   for (const st of next.stageHistory || []) {
@@ -2214,11 +3028,14 @@ export function applyArchivePatient(patient, finishDate = todayStr()) {
 }
 
 export function applyUnarchivePatient(patient) {
-  const next = structuredClone ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
+  const next = typeof structuredClone === 'function' ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
   next.archived = false;
   next.stageHistory = sortStageHistory(Array.isArray(next.stageHistory) ? next.stageHistory : []);
   if (next.stageHistory.length === 0) {
-    next.stageHistory = [{ stageId: 'pvdl', startDate: next.enrollDate || todayStr(), endDate: null, stageNotes: [] }];
+    const defaultStage = next.protocolId === LR_PROTOCOL_ID
+      ? 'lr_vdlp'
+      : (next.protocolId === TALL_PROTOCOL_ID ? 't_nonetp_ind' : 'pvdl');
+    next.stageHistory = [{ stageId: defaultStage, startDate: next.enrollDate || todayStr(), endDate: null, stageNotes: [] }];
   } else {
     const hasOpen = next.stageHistory.some((s) => s && isOpenDate(s.endDate));
     if (!hasOpen) {
@@ -2229,7 +3046,8 @@ export function applyUnarchivePatient(patient) {
   return next;
 }
 
-export function getAdvanceStagePlan(patient, protocol) {
+export function getAdvanceStagePlan(patient, protocolsOrSingle) {
+  const protocol = getPatientProtocol(patient, protocolsOrSingle);
   const currentEntry = deriveCurrentStageEntry(patient);
   if (!currentEntry) {
     return { canAdvance: false, reason: '当前无进行中的治疗阶段' };
@@ -2266,7 +3084,102 @@ export function getAdvanceStagePlan(patient, protocol) {
     };
   }
 
-  if (stage.id === 'maint2' || !stage.next || stage.next.length === 0) {
+  // 低危 B-ALL：2×HD-MTX 后可选第 2 次 Blina-14 或直接进入再诱导 1
+  if (stage.id === 'lr_hdmtx2' && Array.isArray(stage.next) && stage.next.length >= 2) {
+    return {
+      canAdvance: true,
+      mode: 'decision_choice',
+      decisionTitle: '选择是否开展第 2 次 Blina-14',
+      decisionHint: '按低危方案：完成 2×HD-MTX 后可选择开展第 2 次 Blina-14，或直接进入再诱导治疗 1（注：未做第 2 次 Blina-14 者后续不可省略再诱导 2）。',
+      currentStage: stage,
+      currentEntry,
+      presetNextStageId: patient?.protocolOptions?.lrDidSecondBlina === false ? 'lr_reind1' : 'lr_blina14_2',
+      choices: [
+        {
+          stageId: 'lr_blina14_2',
+          stage: protocol.stagesById.lr_blina14_2 || { id: 'lr_blina14_2', name: '第 2 次 Blina-14' },
+          label: '开展第 2 次 Blina-14（14 天）',
+          subLabel: '完成后进入再诱导治疗 1'
+        },
+        {
+          stageId: 'lr_reind1',
+          stage: protocol.stagesById.lr_reind1 || { id: 'lr_reind1', name: '再诱导治疗 1' },
+          label: '不开展第 2 次 Blina-14，直接进入再诱导 1',
+          subLabel: '注意：未做第 2 次 Blina-14 者后续不可省略再诱导 2'
+        }
+      ]
+    };
+  }
+
+  // 低危 B-ALL：间期治疗后进入再诱导 2 或符合条件者省略再诱导 2 直接进入维持 1
+  if (stage.id === 'lr_interim' && Array.isArray(stage.next) && stage.next.length >= 2) {
+    const didBlina2 = patient?.protocolOptions?.lrDidSecondBlina !== false
+      && (patient?.stageHistory || []).some((s) => s.stageId === 'lr_blina14_2');
+    return {
+      canAdvance: true,
+      mode: 'decision_choice',
+      decisionTitle: '选择进入再诱导 2 或直接维持 1',
+      decisionHint: didBlina2
+        ? '已完成 2 次 Blina-14：标准路径进入再诱导治疗 2；符合方案减强条件者可省略再诱导 2 直接进入维持治疗 1。'
+        : '提示：该患儿未记录第 2 次 Blina-14，按方案规定不可省略再诱导治疗 2。',
+      currentStage: stage,
+      currentEntry,
+      presetNextStageId: 'lr_reind2',
+      choices: [
+        {
+          stageId: 'lr_reind2',
+          stage: protocol.stagesById.lr_reind2 || { id: 'lr_reind2', name: '再诱导治疗 2' },
+          label: '进入再诱导治疗 2（标准路径 · W14–W16）',
+          subLabel: '完成后进入维持治疗 1'
+        },
+        {
+          stageId: 'lr_maint1',
+          stage: protocol.stagesById.lr_maint1 || { id: 'lr_maint1', name: '维持治疗 1' },
+          label: '省略再诱导 2，直接进入维持治疗 1',
+          subLabel: didBlina2 ? '仅限已完成 2×Blina-14 且符合减强指征者' : '⚠️ 未做第 2 次 Blina-14 者按方案不建议省略'
+        }
+      ]
+    };
+  }
+
+  // T-ALL non-ETP：CAT 诱导后按 D46 MRD 三分流（CAT+Das vs HHT A 1mg vs HHT B 2mg）
+  if (stage.id === 't_nonetp_cat_ind' && Array.isArray(stage.next) && stage.next.length >= 2) {
+    const curBr = patient?.protocolOptions?.tNonEtpD46Branch;
+    const presetId = curBr === 'hht_a'
+      ? 't_nonetp_hht_a'
+      : (curBr === 'hht_b' ? 't_nonetp_hht_b' : 't_nonetp_cat_das');
+    return {
+      canAdvance: true,
+      mode: 'decision_choice',
+      decisionTitle: '按 D46 MRD 选择早期强化分支',
+      decisionHint: '按 CCCG-T-ALL-2025 方案：D46 MRD < 0.01% 进入早期强化 CAT+达沙替尼；D46 MRD ≥ 0.01% 进入 HHT 随机（A组 1 mg/m² vs B组 2 mg/m² + Ara-C + VP16）。',
+      currentStage: stage,
+      currentEntry,
+      presetNextStageId: presetId,
+      choices: [
+        {
+          stageId: 't_nonetp_cat_das',
+          stage: protocol.stagesById.t_nonetp_cat_das || { id: 't_nonetp_cat_das', name: '早期强化 CAT+Das' },
+          label: 'D46 MRD < 0.01%：早期强化 CAT + 达沙替尼',
+          subLabel: '后续间期/再诱导/维持继续联用达沙替尼（HD-MTX 与 W16 暂停）'
+        },
+        {
+          stageId: 't_nonetp_hht_a',
+          stage: protocol.stagesById.t_nonetp_hht_a || { id: 't_nonetp_hht_a', name: 'HHT 随机 A 组 (1 mg/m²)' },
+          label: 'D46 MRD ≥ 0.01% · 随机 A 组：HHT 1 mg/m² + Ara-C + VP16',
+          subLabel: '停用达沙替尼，进入巩固前 HHT A 组强化'
+        },
+        {
+          stageId: 't_nonetp_hht_b',
+          stage: protocol.stagesById.t_nonetp_hht_b || { id: 't_nonetp_hht_b', name: 'HHT 随机 B 组 (2 mg/m²)' },
+          label: 'D46 MRD ≥ 0.01% · 随机 B 组：HHT 2 mg/m² + Ara-C + VP16',
+          subLabel: '停用达沙替尼，进入巩固前 HHT B 组强化'
+        }
+      ]
+    };
+  }
+
+  if (stage.id === 'maint2' || stage.id === 'lr_maint2' || stage.id === 't_maint2' || !stage.next || stage.next.length === 0) {
     return {
       canAdvance: true,
       mode: 'finish_maint2',
@@ -2285,13 +3198,14 @@ export function getAdvanceStagePlan(patient, protocol) {
   };
 }
 
-export function applyAdvanceStage(patient, params, protocol) {
+export function applyAdvanceStage(patient, params, protocolsOrSingle) {
+  const protocol = getPatientProtocol(patient, protocolsOrSingle);
   const plan = getAdvanceStagePlan(patient, protocol);
   if (!plan.canAdvance) {
     throw new Error(plan.reason || '无法推进阶段');
   }
 
-  const { endDate, nextStartDate, randomized, arm, archiveNow } = params;
+  const { endDate, nextStartDate, randomized, arm, chosenNextStageId, archiveNow } = params;
   if (!parseYMD(endDate)) {
     throw new Error('请填写有效的当前阶段结束日期');
   }
@@ -2302,12 +3216,16 @@ export function applyAdvanceStage(patient, params, protocol) {
 
   if (plan.mode === 'finish_maint2') {
     if (archiveNow === false) {
-      throw new Error('维持治疗2推进完成即须结疗归档；若暂不归档请取消操作');
+      throw new Error('末段维持治疗推进完成即须结疗归档；若暂不归档请取消操作');
     }
     return applyArchivePatient(patient, endDate);
   }
 
-  const nextPatient = structuredClone ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
+  const nextPatient = typeof structuredClone === 'function' ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
+  nextPatient.protocolOptions = nextPatient.protocolOptions && typeof nextPatient.protocolOptions === 'object'
+    ? { ...nextPatient.protocolOptions }
+    : {};
+
   const openIdx = (nextPatient.stageHistory || []).findIndex((s) => s && isOpenDate(s.endDate));
   if (openIdx === -1) {
     throw new Error('未找到进行中的阶段记录');
@@ -2344,6 +3262,35 @@ export function applyAdvanceStage(patient, params, protocol) {
     nextPatient.randomized = true;
     nextPatient.arm = chosenArm;
     nextStageId = chosenArm === 'A' ? plan.armAStage.id : plan.armBStage.id;
+  } else if (plan.mode === 'decision_choice') {
+    const validChoiceIds = (plan.choices || []).map((c) => c.stageId);
+    if (!chosenNextStageId || !validChoiceIds.includes(chosenNextStageId)) {
+      throw new Error('请选择下一阶段分支');
+    }
+    nextStageId = chosenNextStageId;
+
+    if (plan.currentStage.id === 'lr_hdmtx2') {
+      nextPatient.protocolOptions.lrDidSecondBlina = chosenNextStageId === 'lr_blina14_2';
+      if (chosenNextStageId !== 'lr_blina14_2') {
+        nextPatient.protocolOptions.lrOmitReind2 = false;
+      }
+    } else if (plan.currentStage.id === 'lr_interim') {
+      nextPatient.protocolOptions.lrOmitReind2 = chosenNextStageId === 'lr_maint1';
+    } else if (plan.currentStage.id === 't_nonetp_cat_ind') {
+      if (chosenNextStageId === 't_nonetp_cat_das') {
+        nextPatient.protocolOptions.tNonEtpD46Branch = 'das';
+        nextPatient.randomized = false;
+        nextPatient.arm = null;
+      } else if (chosenNextStageId === 't_nonetp_hht_a') {
+        nextPatient.protocolOptions.tNonEtpD46Branch = 'hht_a';
+        nextPatient.randomized = true;
+        nextPatient.arm = 'A';
+      } else if (chosenNextStageId === 't_nonetp_hht_b') {
+        nextPatient.protocolOptions.tNonEtpD46Branch = 'hht_b';
+        nextPatient.randomized = true;
+        nextPatient.arm = 'B';
+      }
+    }
   } else {
     nextStageId = plan.nextStage.id;
   }
@@ -2365,6 +3312,148 @@ export function applyAdvanceStage(patient, params, protocol) {
 
   nextPatient.updatedAt = nowISO();
   return nextPatient;
+}
+
+/**
+ * 低危 B-ALL → 中高危 B-ALL 方案升级执行引擎（docs/02 v5.0 第 2.1, 2.2, 3 节 & docs/03 M4）
+ * - 严格校验仅低危方案患者可调用
+ * - 闭合当前低危开放阶段并为所有既有低危 stageHistory 打上 protocolId + stageName 快照
+ * - 写入 protocolTransitions[]，切换 patient.protocolId = 'cccg-ihr-ball-2025-v1.2'
+ * - 开启目标中高危阶段并自动生成初始化疗矩阵，100% 保留此前全部笔记、化验、MRD、评估、并发症与化疗矩阵
+ */
+export function upgradeLrPatientToIhr(patient, params, protocolsMap, today = todayStr()) {
+  if (!patient || patient.protocolId !== LR_PROTOCOL_ID) {
+    throw new Error('仅低危 B-ALL 方案患者可升级转入中高危 B-ALL 方案');
+  }
+  if (!isProtocolsMap(protocolsMap) || !protocolsMap[IHR_PROTOCOL_ID]) {
+    throw new Error('未加载中高危 B-ALL 方案配置，无法执行方案升级');
+  }
+
+  const lrProto = protocolsMap[LR_PROTOCOL_ID] || null;
+  const ihrProto = protocolsMap[IHR_PROTOCOL_ID];
+  const {
+    upgradeDate = today,
+    reason = '',
+    triggerMrdId = null,
+    targetStageId,
+    randomized = null,
+    arm = null,
+    riskGroup = 'IR'
+  } = params || {};
+
+  if (!parseYMD(upgradeDate)) {
+    throw new Error('请填写有效的方案升级转入日期');
+  }
+  const targetStage = ihrProto.stagesById?.[targetStageId];
+  if (!targetStage) {
+    throw new Error('请选择有效的中高危 B-ALL 衔接目标阶段');
+  }
+  const trimmedReason = String(reason || '').trim();
+  if (!trimmedReason) {
+    throw new Error('请填写方案升级临床原因（如 D60 MRD ≥ 0.01%）');
+  }
+
+  const next = typeof structuredClone === 'function' ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
+  next.archived = false;
+  next.stageHistory = sortStageHistory(Array.isArray(next.stageHistory) ? next.stageHistory : []);
+
+  const openIdx = next.stageHistory.findIndex((s) => s && isOpenDate(s.endDate));
+  const prevOpen = openIdx !== -1 ? next.stageHistory[openIdx] : next.stageHistory[next.stageHistory.length - 1];
+  if (!prevOpen) {
+    throw new Error('患者缺少低危阶段记录，无法执行升级');
+  }
+  if (diffDays(prevOpen.startDate, upgradeDate) < 0) {
+    throw new Error(`升级日期（${upgradeDate}）不能早于当前低危阶段开始日期（${prevOpen.startDate}）`);
+  }
+
+  const fromStageId = prevOpen.stageId;
+  const fromStageName = lrProto?.stagesById?.[fromStageId]?.name || prevOpen.stageName || fromStageId;
+
+  // 为全部既有低危历史记录固化 protocolId 与 stageName 快照，并闭合原低危开放阶段
+  const prevDay = addDays(upgradeDate, -1);
+  next.stageHistory = next.stageHistory.map((sh, idx) => {
+    const shProtoId = sh.protocolId || LR_PROTOCOL_ID;
+    const shName = sh.stageName
+      || (shProtoId === LR_PROTOCOL_ID ? lrProto?.stagesById?.[sh.stageId]?.name : ihrProto?.stagesById?.[sh.stageId]?.name)
+      || sh.stageId;
+    if (idx === openIdx || isOpenDate(sh.endDate)) {
+      const closeDate = diffDays(sh.startDate, prevDay) >= 0 ? prevDay : sh.startDate;
+      return {
+        ...sh,
+        protocolId: shProtoId,
+        stageName: shName,
+        endDate: closeDate
+      };
+    }
+    return {
+      ...sh,
+      protocolId: shProtoId,
+      stageName: shName
+    };
+  });
+
+  // 同步更新中高危分组状态（randomized / arm）与危险度
+  if (targetStageId.startsWith('a_')) {
+    next.randomized = true;
+    next.arm = 'A';
+  } else if (targetStageId.startsWith('b_')) {
+    next.randomized = true;
+    next.arm = 'B';
+  } else if (targetStageId === 'minicvd' || targetStageId === 'cat_early' || targetStageId.startsWith('nr_')) {
+    next.randomized = false;
+    next.arm = null;
+  } else if (targetStageId === 'cat_ind') {
+    next.randomized = true;
+    next.arm = (arm === 'A' || arm === 'B') ? arm : null;
+  } else if (targetStageId === 'pvdl') {
+    next.randomized = null;
+    next.arm = null;
+  } else {
+    next.randomized = typeof randomized === 'boolean' ? randomized : true;
+    next.arm = (arm === 'A' || arm === 'B') ? arm : (next.randomized ? 'B' : null);
+  }
+
+  next.diagnosis = next.diagnosis && typeof next.diagnosis === 'object' ? { ...next.diagnosis } : {};
+  if (riskGroup === 'HR' || riskGroup === 'IR') {
+    next.diagnosis.riskGroup = riskGroup;
+  } else if (!next.diagnosis.riskGroup || next.diagnosis.riskGroup === 'LR') {
+    next.diagnosis.riskGroup = 'IR';
+  }
+
+  // 记录方案升级转换轨迹
+  next.protocolTransitions = Array.isArray(next.protocolTransitions) ? [...next.protocolTransitions] : [];
+  next.protocolTransitions.push({
+    id: genId('ptr'),
+    date: upgradeDate,
+    fromProtocolId: LR_PROTOCOL_ID,
+    toProtocolId: IHR_PROTOCOL_ID,
+    fromStageId,
+    toStageId: targetStageId,
+    reason: trimmedReason,
+    triggerMrdId: triggerMrdId || null
+  });
+
+  // 切换主方案并开启目标中高危阶段
+  next.protocolId = IHR_PROTOCOL_ID;
+  const transitionNote = {
+    id: genId('sn'),
+    date: upgradeDate,
+    text: `【方案升级转入】由低危 B-ALL（${fromStageName}）转入中高危 B-ALL（${targetStage.name}）。原因：${trimmedReason}`,
+    updatedAt: nowISO()
+  };
+  const newOpenEntry = {
+    stageId: targetStageId,
+    protocolId: IHR_PROTOCOL_ID,
+    stageName: targetStage.name,
+    startDate: upgradeDate,
+    endDate: null,
+    stageNotes: [transitionNote]
+  };
+  next.stageHistory = sortStageHistory([...next.stageHistory, newOpenEntry]);
+
+  ensureStageChemoPlan(next, newOpenEntry, targetStage, ihrProto, today);
+  next.updatedAt = nowISO();
+  return next;
 }
 
 function getValidAncestorStageIds(targetStageId, protocol) {
@@ -2390,9 +3479,11 @@ function getValidAncestorStageIds(targetStageId, protocol) {
 }
 
 /**
- * 更改当前阶段与进度（修正录错阶段/分支/周次/周期，严格维持不变量 1–4 与协议拓扑前驱合法性，docs/02 v4.0 第 3 节 & docs/03 T1）
+ * 更改当前阶段与进度（支持三方案全部阶段、周次/周期换算，并保留跨方案低危升级前历史记录）
  */
-export function changeCurrentStage(patient, params, protocol, today = todayStr()) {
+export function changeCurrentStage(patient, params, protocolsOrSingle, today = todayStr()) {
+  const protocol = getPatientProtocol(patient, protocolsOrSingle);
+  const pid = patient?.protocolId || protocol?.id || DEFAULT_PROTOCOL_ID;
   const {
     stageId,
     inputDate,
@@ -2401,6 +3492,7 @@ export function changeCurrentStage(patient, params, protocol, today = todayStr()
     sharedBranch = 'A',
     catArm = null,
     pvdlClearBranch = false,
+    tLine = null,
     rebuildChemoPlan = true
   } = params || {};
 
@@ -2412,18 +3504,26 @@ export function changeCurrentStage(patient, params, protocol, today = todayStr()
     throw new Error('请填写有效的阶段/周次/周期开始日期');
   }
 
-  const next = structuredClone ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
+  const next = typeof structuredClone === 'function' ? structuredClone(patient) : JSON.parse(JSON.stringify(patient));
   next.archived = false;
+  next.protocolOptions = next.protocolOptions && typeof next.protocolOptions === 'object'
+    ? { ...next.protocolOptions }
+    : {};
+  next.diagnosis = next.diagnosis && typeof next.diagnosis === 'object'
+    ? { ...next.diagnosis }
+    : {};
 
   let newOpenEntry;
-  if (stageId === 'interim' && weekNum !== null) {
-    newOpenEntry = buildStageEntryForWeek('interim', weekNum, inputDate, protocol);
-  } else if (stageId === 'reind' && weekNum !== null) {
-    newOpenEntry = buildStageEntryForWeek('reind', weekNum, inputDate, protocol);
-  } else if ((stageId === 'maint1' || stageId === 'maint2') && cycleIndex !== null) {
-    const cIdx = Math.max(1, Math.min(Number(stage.cycleConfig?.totalCycles) || 8, Math.round(Number(cycleIndex))));
-    const cDays = Number(stage.cycleConfig?.cycleDays) || (stageId === 'maint1' ? 28 : 56);
-    const stageStart = addDays(inputDate, -(cIdx - 1) * cDays);
+  if (Array.isArray(stage.weekRange) && stage.weekRange.length === 2 && weekNum !== null) {
+    newOpenEntry = buildStageEntryForWeek(stageId, weekNum, inputDate, protocol);
+  } else if (stage.cycleConfig && cycleIndex !== null) {
+    const eff = getEffectiveCycleConfig(stage, next);
+    const cIdx = Math.max(1, Math.min(eff.totalCycles, Math.round(Number(cycleIndex))));
+    let offsetDaysBefore = 0;
+    for (let k = 0; k < cIdx - 1; k++) {
+      offsetDaysBefore += eff.cycleDaysList[k];
+    }
+    const stageStart = addDays(inputDate, -offsetDaysBefore);
     newOpenEntry = {
       stageId,
       startDate: stageStart,
@@ -2444,52 +3544,134 @@ export function changeCurrentStage(patient, params, protocol, today = todayStr()
     throw new Error(`换算后的阶段开始日期（${newOpenEntry.startDate}）早于患儿出生日期（${next.birthDate}）`);
   }
 
-  // 同步更新 randomized / arm（docs/02 v4.0 3）
-  if (stageId.startsWith('a_')) {
-    next.randomized = true;
-    next.arm = 'A';
-  } else if (stageId.startsWith('b_')) {
-    next.randomized = true;
-    next.arm = 'B';
-  } else if (stageId === 'cat_ind') {
-    next.randomized = true;
-    next.arm = (catArm === 'A' || catArm === 'B') ? catArm : null;
-  } else if (stageId === 'minicvd' || stageId === 'cat_early' || stageId.startsWith('nr_')) {
-    next.randomized = false;
+  // 按所属方案同步分支属性
+  if (pid === LR_PROTOCOL_ID) {
+    next.randomized = null;
     next.arm = null;
-  } else if (stageId === 'pvdl') {
-    if (pvdlClearBranch) {
-      next.randomized = null;
+    if (stageId === 'lr_blina14_2') {
+      next.protocolOptions.lrDidSecondBlina = true;
+    } else if (stageId === 'lr_reind2') {
+      next.protocolOptions.lrOmitReind2 = false;
+    }
+  } else if (pid === TALL_PROTOCOL_ID) {
+    if (stageId.startsWith('t_etp_')) {
+      next.diagnosis.tSubtype = 'etp';
+      next.protocolOptions.tSubtype = 'ETP';
+      next.protocolOptions.tNonEtpD46Branch = null;
+      next.randomized = false;
       next.arm = null;
+    } else if (stageId.startsWith('t_nonetp_')) {
+      next.diagnosis.tSubtype = 'non_etp';
+      next.protocolOptions.tSubtype = 'non-ETP';
+      if (stageId === 't_nonetp_cat_das') {
+        next.protocolOptions.tNonEtpD46Branch = 'das';
+        next.randomized = false;
+        next.arm = null;
+      } else if (stageId === 't_nonetp_hht_a') {
+        next.protocolOptions.tNonEtpD46Branch = 'hht_a';
+        next.randomized = true;
+        next.arm = 'A';
+      } else if (stageId === 't_nonetp_hht_b') {
+        next.protocolOptions.tNonEtpD46Branch = 'hht_b';
+        next.randomized = true;
+        next.arm = 'B';
+      } else if (stageId !== 't_nonetp_ind' && stageId !== 't_nonetp_cat_ind' && tLine) {
+        if (tLine === 't_nonetp_hht_a') {
+          next.protocolOptions.tNonEtpD46Branch = 'hht_a';
+          next.randomized = true;
+          next.arm = 'A';
+        } else if (tLine === 't_nonetp_hht_b') {
+          next.protocolOptions.tNonEtpD46Branch = 'hht_b';
+          next.randomized = true;
+          next.arm = 'B';
+        } else {
+          next.protocolOptions.tNonEtpD46Branch = 'das';
+          next.randomized = false;
+          next.arm = null;
+        }
+      }
+    } else if ((stageId === 't_maint1' || stageId === 't_maint2') && tLine) {
+      if (tLine === 't_etp') {
+        next.diagnosis.tSubtype = 'etp';
+        next.protocolOptions.tSubtype = 'ETP';
+        next.protocolOptions.tNonEtpD46Branch = null;
+        next.randomized = false;
+        next.arm = null;
+      } else if (tLine === 't_nonetp_hht_a') {
+        next.diagnosis.tSubtype = 'non_etp';
+        next.protocolOptions.tSubtype = 'non-ETP';
+        next.protocolOptions.tNonEtpD46Branch = 'hht_a';
+        next.randomized = true;
+        next.arm = 'A';
+      } else if (tLine === 't_nonetp_hht_b') {
+        next.diagnosis.tSubtype = 'non_etp';
+        next.protocolOptions.tSubtype = 'non-ETP';
+        next.protocolOptions.tNonEtpD46Branch = 'hht_b';
+        next.randomized = true;
+        next.arm = 'B';
+      } else {
+        next.diagnosis.tSubtype = 'non_etp';
+        next.protocolOptions.tSubtype = 'non-ETP';
+        next.protocolOptions.tNonEtpD46Branch = 'das';
+        next.randomized = false;
+        next.arm = null;
+      }
     }
   } else {
-    const bKey = sharedBranch === 'B' ? 'B' : (sharedBranch === 'nonrandom' ? 'nonrandom' : 'A');
-    next.randomized = bKey !== 'nonrandom';
-    next.arm = bKey === 'nonrandom' ? null : bKey;
+    // I/HR B-ALL
+    if (stageId.startsWith('a_')) {
+      next.randomized = true;
+      next.arm = 'A';
+    } else if (stageId.startsWith('b_')) {
+      next.randomized = true;
+      next.arm = 'B';
+    } else if (stageId === 'cat_ind') {
+      next.randomized = true;
+      next.arm = (catArm === 'A' || catArm === 'B') ? catArm : null;
+    } else if (stageId === 'minicvd' || stageId === 'cat_early' || stageId.startsWith('nr_')) {
+      next.randomized = false;
+      next.arm = null;
+    } else if (stageId === 'pvdl') {
+      if (pvdlClearBranch) {
+        next.randomized = null;
+        next.arm = null;
+      }
+    } else {
+      const bKey = sharedBranch === 'B' ? 'B' : (sharedBranch === 'nonrandom' ? 'nonrandom' : 'A');
+      next.randomized = bKey !== 'nonrandom';
+      next.arm = bKey === 'nonrandom' ? null : bKey;
+    }
   }
 
-  // 处理原开放阶段笔记保留与前序闭合阶段不变量维护
   const prevOpen = (next.stageHistory || []).find((s) => s && isOpenDate(s.endDate));
-  if (prevOpen && prevOpen.stageId === stageId && Array.isArray(prevOpen.stageNotes) && prevOpen.stageNotes.length > 0) {
-    newOpenEntry.stageNotes = [...prevOpen.stageNotes];
-  } else if (prevOpen && Array.isArray(prevOpen.stageNotes) && prevOpen.stageNotes.length > 0) {
-    // 若原开放阶段已有按日笔记，保留至新当前阶段以免误删
+  if (prevOpen && Array.isArray(prevOpen.stageNotes) && prevOpen.stageNotes.length > 0) {
     newOpenEntry.stageNotes = [...prevOpen.stageNotes];
   }
 
-  // 过滤掉旧开放阶段、非目标阶段合法 DAG 前驱的后置阶段、以及开始日不早于新开放阶段开始日的阶段
   const validAncestors = getValidAncestorStageIds(stageId, protocol);
   const keptClosed = [];
   for (const sh of next.stageHistory || []) {
     if (!sh || isOpenDate(sh.endDate)) continue;
     if (sh.stageId === stageId) continue;
-    if (!validAncestors.has(sh.stageId)) continue;
     if (diffDays(sh.startDate, newOpenEntry.startDate) <= 0) continue;
-    // 确保历史阶段与所选分支不冲突
-    if (next.randomized === false && (sh.stageId === 'cat_ind' || sh.stageId.startsWith('a_') || sh.stageId.startsWith('b_'))) continue;
-    if (next.randomized === true && (sh.stageId === 'minicvd' || sh.stageId === 'cat_early' || sh.stageId.startsWith('nr_'))) continue;
-    if (next.arm === 'A' && sh.stageId.startsWith('b_')) continue;
-    if (next.arm === 'B' && sh.stageId.startsWith('a_')) continue;
+
+    const isCrossProtocolHistory = Boolean(sh.protocolId && sh.protocolId !== pid);
+    if (!isCrossProtocolHistory) {
+      if (!validAncestors.has(sh.stageId)) continue;
+      if (pid === IHR_PROTOCOL_ID) {
+        if (next.randomized === false && (sh.stageId === 'cat_ind' || sh.stageId.startsWith('a_') || sh.stageId.startsWith('b_'))) continue;
+        if (next.randomized === true && (sh.stageId === 'minicvd' || sh.stageId === 'cat_early' || sh.stageId.startsWith('nr_'))) continue;
+        if (next.arm === 'A' && sh.stageId.startsWith('b_')) continue;
+        if (next.arm === 'B' && sh.stageId.startsWith('a_')) continue;
+      } else if (pid === TALL_PROTOCOL_ID) {
+        if (isTallEtpPatient(next) && sh.stageId.startsWith('t_nonetp_')) continue;
+        if (!isTallEtpPatient(next) && sh.stageId.startsWith('t_etp_')) continue;
+        const tBr = next.protocolOptions?.tNonEtpD46Branch;
+        if (tBr === 'das' && (sh.stageId === 't_nonetp_hht_a' || sh.stageId === 't_nonetp_hht_b')) continue;
+        if (tBr === 'hht_a' && (sh.stageId === 't_nonetp_cat_das' || sh.stageId === 't_nonetp_hht_b')) continue;
+        if (tBr === 'hht_b' && (sh.stageId === 't_nonetp_cat_das' || sh.stageId === 't_nonetp_hht_a')) continue;
+      }
+    }
 
     const maxAllowedEnd = addDays(newOpenEntry.startDate, -1);
     const nextEnd = diffDays(sh.endDate, maxAllowedEnd) < 0 ? maxAllowedEnd : sh.endDate;
@@ -2513,17 +3695,15 @@ export function changeCurrentStage(patient, params, protocol, today = todayStr()
     next.enrollDate = next.stageHistory[0].startDate;
   }
 
-  // 同步化疗执行矩阵（若勾选重建且旧表无已执行项，替换旧开放阶段未执行表并为新阶段生成初始矩阵）
   next.chemoPlans = Array.isArray(next.chemoPlans) ? next.chemoPlans : [];
   if (rebuildChemoPlan) {
     if (prevOpen && prevOpen.stageId !== stageId) {
       next.chemoPlans = next.chemoPlans.filter((cp) => {
         if (!cp || cp.stageId !== prevOpen.stageId) return true;
-        const anyDone = (cp.cells || []).some((cell) => cell.status === 'done');
-        return anyDone;
+        return (cp.cells || []).some((cell) => cell.status === 'done');
       });
     }
-    const targetCycleKey = getDefaultCycleKeyForStage(newOpenEntry, stage, today);
+    const targetCycleKey = getDefaultCycleKeyForStage(newOpenEntry, stage, today, next);
     const existingIdx = next.chemoPlans.findIndex(
       (cp) => cp && cp.stageId === stageId && (cp.cycleKey || null) === (targetCycleKey || null)
     );
@@ -2546,15 +3726,24 @@ export function changeCurrentStage(patient, params, protocol, today = todayStr()
 }
 
 /**
- * 构建指定阶段（尤指已完成历史阶段）完整打包档案快照（docs/02 v4.0 第 3 节 buildStageArchiveSnapshot）
+ * 构建指定阶段完整打包档案快照（支持跨方案查询低危转入患者升级前的低危历史阶段快照）
  */
-export function buildStageArchiveSnapshot(patient, protocol, historyIndex, today = todayStr()) {
+export function buildStageArchiveSnapshot(patient, protocolsOrSingle, historyIndex, today = todayStr()) {
   if (!patient) return null;
   const sortedHistory = sortStageHistory(patient.stageHistory || []);
   const stageEntry = sortedHistory[historyIndex];
   if (!stageEntry) return null;
 
-  const stage = protocol?.stagesById?.[stageEntry.stageId] || { id: stageEntry.stageId, name: stageEntry.stageId, durationDays: 0 };
+  const stage = resolveStageMeta(
+    stageEntry.stageId,
+    stageEntry.protocolId,
+    patient,
+    protocolsOrSingle,
+    stageEntry.stageName
+  );
+  const shProtoId = stageEntry.protocolId || (String(stageEntry.stageId || '').startsWith('lr_') ? LR_PROTOCOL_ID : patient.protocolId);
+  const shProtoMeta = PROTOCOL_META_BY_ID[shProtoId] || null;
+
   const isOpen = isOpenDate(stageEntry.endDate);
   const effectiveEnd = isOpen ? today : stageEntry.endDate;
   const rawSpan = diffDays(stageEntry.startDate, effectiveEnd);
@@ -2595,7 +3784,9 @@ export function buildStageArchiveSnapshot(patient, protocol, historyIndex, today
     stageEntry,
     stage,
     stageId: stageEntry.stageId,
-    stageName: stage.name,
+    stageName: stageEntry.stageName || stage.name,
+    protocolId: shProtoId,
+    protocolShortName: shProtoMeta?.shortName || null,
     startDate: stageEntry.startDate,
     endDate: stageEntry.endDate,
     isOpen,
@@ -2616,9 +3807,9 @@ export function buildStageArchiveSnapshot(patient, protocol, historyIndex, today
 }
 
 /**
- * 生成脱敏患者查房摘要纯文本（仅含姓名缩写，docs/02 v4.0 第 3 节 & docs/03 T5）
+ * 生成脱敏患者查房摘要纯文本（仅含姓名缩写与方案简称，严禁输出完整手机号 p.phone，docs/03 R2）
  */
-export function formatPatientSummaryText(dp, protocol, today = todayStr()) {
+export function formatPatientSummaryText(dp, protocol = null, today = todayStr()) {
   if (!dp) return '';
   const p = dp.patient;
   const sexLabel = p.sex === 'M' ? '男' : (p.sex === 'F' ? '女' : '—');
@@ -2627,6 +3818,7 @@ export function formatPatientSummaryText(dp, protocol, today = todayStr()) {
     : (dp.status === 'archived' ? '已结疗' : '院外随访');
   const risk = p.diagnosis?.riskGroup ? ` · ${p.diagnosis.riskGroup}` : '';
   const fusion = p.diagnosis?.fusionGenes ? `（${p.diagnosis.fusionGenes}）` : '';
+  const protoShort = dp.protocolShortName || protocol?.shortName || '中高危 B-ALL';
 
   let stageLine = '阶段异常';
   if (dp.status === 'archived') {
@@ -2641,13 +3833,21 @@ export function formatPatientSummaryText(dp, protocol, today = todayStr()) {
     : '未录身高体重';
 
   const lab = dp.latestLab;
+  const extParts = [];
+  if (lab) {
+    if (lab.alt != null) extParts.push(`ALT ${lab.alt}`);
+    if (lab.tbil != null) extParts.push(`TBil ${lab.tbil}`);
+    if (lab.crp != null) extParts.push(`CRP ${lab.crp}`);
+    if (lab.pct != null) extParts.push(`PCT ${lab.pct}`);
+    if (lab.fib != null) extParts.push(`Fib ${lab.fib}`);
+  }
   const labLine = lab
-    ? `WBC ${lab.wbc ?? '—'} / ANC ${lab.anc ?? '—'} / Hb ${lab.hb ?? '—'} / PLT ${lab.plt ?? '—'}${lab.alt != null ? ` / ALT ${lab.alt}` : ''}${lab.tbil != null ? ` / TBil ${lab.tbil}` : ''}（${lab.date}）`
+    ? `WBC ${lab.wbc ?? '—'} / ANC ${lab.anc ?? '—'} / Hb ${lab.hb ?? '—'} / PLT ${lab.plt ?? '—'}${extParts.length > 0 ? ` / ${extParts.join(' / ')}` : ''}（${lab.date}）`
     : '暂无近期化验';
 
   const sortedMrd = [...(p.mrd || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   const mrdLine = sortedMrd.length > 0
-    ? `${sortedMrd[0].value} [${MRD_METHOD_SHORT[sortedMrd[0].method] || '流式'}，${sortedMrd[0].date}]`
+    ? `${sortedMrd[0].timepoint ? `${sortedMrd[0].timepoint} ` : ''}${sortedMrd[0].value} [${MRD_METHOD_SHORT[sortedMrd[0].method] || '流式'}，${sortedMrd[0].date}]`
     : '未录';
 
   const curNotes = [...(dp.currentStageEntry?.stageNotes || [])]
@@ -2665,7 +3865,7 @@ export function formatPatientSummaryText(dp, protocol, today = todayStr()) {
     : '无待办节点';
 
   return [
-    `【ALL查房摘要 · ${today}】`,
+    `【ALL查房摘要 · ${protoShort} · ${today}】`,
     `患儿：${p.initials}（${sexLabel}，${dp.ageText}，${locText}，${dp.branchLabel}${risk}${fusion}）`,
     `阶段：${stageLine}`,
     `体格：${hwLine} · DNR累积 ${dp.dnrSummary.executedMgM2}/${dp.dnrSummary.limitMgM2} mg/m²`,
@@ -2677,9 +3877,6 @@ export function formatPatientSummaryText(dp, protocol, today = todayStr()) {
   ].join('\n');
 }
 
-/**
- * 生成已完成阶段小结脱敏纯文本（docs/02 v4.0 第 3 节 & docs/03 T2）
- */
 export function formatStageSummaryText(patient, snapshot) {
   if (!patient || !snapshot) return '';
   const spanStr = snapshot.isOpen
@@ -2712,8 +3909,10 @@ export function formatStageSummaryText(patient, snapshot) {
     ? snapshot.stageNotes.map((n) => `  - ${n.date}：${n.text}`).join('\n')
     : '  - 无阶段笔记';
 
+  const protoPrefix = snapshot.protocolShortName ? `[${snapshot.protocolShortName}] ` : '';
+
   return [
-    `【ALL阶段小结】${patient.initials} · ${snapshot.stageName}`,
+    `【ALL阶段小结】${patient.initials} · ${protoPrefix}${snapshot.stageName}`,
     `时间：${spanStr}`,
     `化疗执行：${chemoStr}`,
     `评估结果：${evalStr}`,
@@ -2724,20 +3923,33 @@ export function formatStageSummaryText(patient, snapshot) {
 }
 
 /**
- * 校验备份 JSON 数据（自动无损迁移 v1/v2/v3 备份至 v4 结构，严格校验不变量 1–4 与 v4 字段）
+ * 校验备份 JSON 数据（自动无损迁移 v1–v4 备份至 v5 结构，支持三方案及跨方案升级历史校验）
  */
-export function validateBackupPayload(parsed, rawProtocol) {
+export function validateBackupPayload(parsed, rawProtocolsOrSingle) {
   const rawPatients = Array.isArray(parsed) ? parsed : parsed?.patients;
   if (!Array.isArray(rawPatients)) {
     return { ok: false, error: '备份文件格式无效：未找到患者列表数组' };
   }
 
-  const validStageIds = new Set((rawProtocol?.stages || []).map((s) => s.id));
+  const allValidStageIds = new Set();
+  const stageIdsByProtocol = {};
+  if (isProtocolsMap(rawProtocolsOrSingle)) {
+    for (const [pid, rp] of Object.entries(rawProtocolsOrSingle)) {
+      const sSet = new Set((rp?.stages || []).map((s) => s.id));
+      stageIdsByProtocol[pid] = sSet;
+      for (const sid of sSet) allValidStageIds.add(sid);
+    }
+  } else if (rawProtocolsOrSingle?.stages) {
+    for (const st of rawProtocolsOrSingle.stages) {
+      allValidStageIds.add(st.id);
+    }
+  }
+
   const seenIds = new Set();
   const migratedPatients = [];
 
   for (let i = 0; i < rawPatients.length; i++) {
-    const { patient: p } = migratePatientToV4(rawPatients[i], rawProtocol);
+    const { patient: p } = migratePatientToV5(rawPatients[i], rawProtocolsOrSingle);
     const tag = `第 ${i + 1} 条患者${p?.initials ? `（${p.initials}）` : ''}`;
     if (!p || typeof p !== 'object') {
       return { ok: false, error: `${tag}：记录不是有效对象` };
@@ -2750,6 +3962,9 @@ export function validateBackupPayload(parsed, rawProtocol) {
     }
     seenIds.add(p.id);
 
+    if (!PROTOCOL_META_BY_ID[p.protocolId]) {
+      return { ok: false, error: `${tag}：未知的方案 ID "${p.protocolId}"` };
+    }
     if (typeof p.initials !== 'string' || !p.initials.trim()) {
       return { ok: false, error: `${tag}：缺少姓名缩写 initials` };
     }
@@ -2775,7 +3990,7 @@ export function validateBackupPayload(parsed, rawProtocol) {
       return { ok: false, error: `${tag}：arm 取值非法` };
     }
 
-    const arrayKeys = ['stageHistory', 'admissions', 'measurements', 'mrd', 'bmAssessments', 'labs', 'todos', 'complications', 'chemoPlans', 'evalResults'];
+    const arrayKeys = ['stageHistory', 'admissions', 'measurements', 'mrd', 'bmAssessments', 'labs', 'todos', 'complications', 'chemoPlans', 'evalResults', 'protocolTransitions'];
     for (const ak of arrayKeys) {
       if (!Array.isArray(p[ak])) {
         return { ok: false, error: `${tag}：字段 ${ak} 必须为数组` };
@@ -2792,7 +4007,7 @@ export function validateBackupPayload(parsed, rawProtocol) {
     let prevStart = null;
     for (let si = 0; si < p.stageHistory.length; si++) {
       const sh = p.stageHistory[si];
-      if (!sh || typeof sh.stageId !== 'string' || (validStageIds.size > 0 && !validStageIds.has(sh.stageId))) {
+      if (!sh || typeof sh.stageId !== 'string' || (allValidStageIds.size > 0 && !allValidStageIds.has(sh.stageId))) {
         return { ok: false, error: `${tag}：未知的阶段 ID "${sh?.stageId}"` };
       }
       if (!parseYMD(sh.startDate)) {
@@ -2822,6 +4037,10 @@ export function validateBackupPayload(parsed, rawProtocol) {
 
       if (isOpenDate(sh.endDate)) {
         openStageCount += 1;
+        const pStageSet = stageIdsByProtocol[p.protocolId];
+        if (pStageSet && pStageSet.size > 0 && !pStageSet.has(sh.stageId)) {
+          return { ok: false, error: `${tag}：当前开放阶段 "${sh.stageId}" 不属于患者当前方案 "${p.protocolId}"` };
+        }
       } else {
         if (!parseYMD(sh.endDate)) {
           return { ok: false, error: `${tag}：阶段结束日期非法（${sh.endDate}）` };
@@ -2865,29 +4084,28 @@ export function validateBackupPayload(parsed, rawProtocol) {
 
   let protocolOverrides = undefined;
   if (!Array.isArray(parsed) && parsed?.protocolOverrides !== undefined) {
-    const ov = parsed.protocolOverrides;
-    if (isValidCompatibleProtocolOverrides(ov)) {
-      for (const [sid, cfg] of Object.entries(ov.stages)) {
-        if (validStageIds.size > 0 && !validStageIds.has(sid)) {
-          return { ok: false, error: `protocolOverrides 含未知阶段 "${sid}"` };
+    const ovRes = migrateProtocolOverridesToV5(parsed.protocolOverrides);
+    const v5Ov = ovRes.overrides;
+    let hasAnyStages = false;
+    for (const [pid, bucket] of Object.entries(v5Ov.byProtocol || {})) {
+      const pSet = stageIdsByProtocol[pid] || allValidStageIds;
+      for (const [sid, cfg] of Object.entries(bucket?.stages || {})) {
+        hasAnyStages = true;
+        if (pSet.size > 0 && !pSet.has(sid)) {
+          return { ok: false, error: `protocolOverrides (${pid}) 含未知阶段 "${sid}"` };
         }
         if (!cfg || !Number.isInteger(Number(cfg.durationDays)) || Number(cfg.durationDays) < 1) {
           return { ok: false, error: `阶段 "${sid}" 的自定义时长非法` };
         }
       }
-      protocolOverrides = {
-        protocolVersion: PROTOCOL_VERSION,
-        stages: { ...ov.stages }
-      };
-    } else {
-      protocolOverrides = null;
     }
+    protocolOverrides = hasAnyStages ? v5Ov : null;
   }
 
   return { ok: true, patients: migratedPatients, protocolOverrides };
 }
 
-export function collectHomeReminders(derivedList, protocol, today = todayStr()) {
+export function collectHomeReminders(derivedList, protocol = null, today = todayStr()) {
   const items = [];
 
   for (const dp of derivedList) {
@@ -2906,6 +4124,7 @@ export function collectHomeReminders(derivedList, protocol, today = todayStr()) 
           categoryLabel: catMeta?.label || '待办',
           patientId: p.id,
           initials: p.initials,
+          protocolShortName: dp.protocolShortName,
           currentBed: dp.currentBed,
           status: dp.status,
           title: td.text,
@@ -2930,6 +4149,7 @@ export function collectHomeReminders(derivedList, protocol, today = todayStr()) 
             kind: 'evaluation',
             patientId: p.id,
             initials: p.initials,
+            protocolShortName: dp.protocolShortName,
             currentBed: dp.currentBed,
             status: dp.status,
             title: grp.pendingName,
@@ -2942,7 +4162,7 @@ export function collectHomeReminders(derivedList, protocol, today = todayStr()) 
         }
       }
 
-      const endDate = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today);
+      const endDate = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today, p);
       const endDaysAway = endDate ? diffDays(today, endDate) : null;
       if (endDaysAway !== null && endDaysAway <= 3) {
         items.push({
@@ -2950,6 +4170,7 @@ export function collectHomeReminders(derivedList, protocol, today = todayStr()) 
           kind: 'stage_end',
           patientId: p.id,
           initials: p.initials,
+          protocolShortName: dp.protocolShortName,
           currentBed: dp.currentBed,
           status: dp.status,
           title: `${dp.currentStage.short || dp.currentStage.name}预计结束`,
@@ -2973,7 +4194,7 @@ export function collectHomeReminders(derivedList, protocol, today = todayStr()) 
 }
 
 /**
- * 全局日历事件收集（v4.0：聚合在治患者矩阵表中的注射/鞘注化疗项，可切换含口服药，docs/02 v4.0 3 & docs/03 G1）
+ * 全局日历事件收集
  */
 export function collectAllCalendarEvents(derivedList, today = todayStr(), options = {}) {
   const { includeOralChemo = false } = options;
@@ -2988,7 +4209,6 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
     const p = dp.patient;
     if (dp.status === 'archived') continue;
 
-    // 1. 化疗执行矩阵用药项（默认仅收集当前开放阶段或未归档患者各矩阵中的注射/鞘注项；可选含口服药）
     for (const cp of p.chemoPlans || []) {
       if (!cp || !Array.isArray(cp.columns) || !Array.isArray(cp.cells)) continue;
       const colMap = new Map(cp.columns.map((c) => [c.colId, c]));
@@ -3011,6 +4231,8 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
           isOralRoutine: oral,
           done,
           patientId: p.id,
+          protocolId: dp.protocolId,
+          protocolTabLabel: dp.protocolTabLabel,
           initials: p.initials,
           currentBed: dp.currentBed,
           status: dp.status,
@@ -3024,7 +4246,6 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
       }
     }
 
-    // 2. 待办日程
     for (const td of p.todos || []) {
       if (!td || !td.date) continue;
       const daysAway = diffDays(today, td.date);
@@ -3038,6 +4259,8 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
         todoId: td.id,
         done: Boolean(td.done),
         patientId: p.id,
+        protocolId: dp.protocolId,
+        protocolTabLabel: dp.protocolTabLabel,
         initials: p.initials,
         currentBed: dp.currentBed,
         status: dp.status,
@@ -3050,7 +4273,6 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
       });
     }
 
-    // 3. 当前阶段评估节点与预计结束日
     if (dp.currentStageEntry && dp.currentStage) {
       const groupedEvals = computeGroupedStageEvaluations(dp.currentStageEntry, dp.currentStage, p);
 
@@ -3063,6 +4285,8 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
           evalType: grp.evalType || 'OTHER',
           done: grp.allCompleted,
           patientId: p.id,
+          protocolId: dp.protocolId,
+          protocolTabLabel: dp.protocolTabLabel,
           initials: p.initials,
           currentBed: dp.currentBed,
           status: dp.status,
@@ -3075,7 +4299,7 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
         });
       }
 
-      const endDate = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today);
+      const endDate = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today, p);
       if (endDate) {
         const daysAway = diffDays(today, endDate);
         addEvent(endDate, {
@@ -3084,6 +4308,8 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
           kind: 'stage_end',
           done: false,
           patientId: p.id,
+          protocolId: dp.protocolId,
+          protocolTabLabel: dp.protocolTabLabel,
           initials: p.initials,
           currentBed: dp.currentBed,
           status: dp.status,
@@ -3110,9 +4336,6 @@ export function collectAllCalendarEvents(derivedList, today = todayStr(), option
   return byDate;
 }
 
-/**
- * 收集单名患者的全部日程（todos + 当前阶段评估点 + 预计结束日），供治疗主页「患者小日历」消费
- */
 export function collectSinglePatientSchedule(dp, today = todayStr()) {
   if (!dp) return { byDate: {}, upcoming: [], evalGroups: [] };
   const p = dp.patient;
@@ -3170,7 +4393,7 @@ export function collectSinglePatientSchedule(dp, today = todayStr()) {
       });
     }
 
-    const endDate = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today);
+    const endDate = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today, p);
     if (endDate) {
       const daysAway = diffDays(today, endDate);
       push({
@@ -3215,12 +4438,6 @@ export function collectSinglePatientSchedule(dp, today = todayStr()) {
   return { byDate, upcoming, allList, evalGroups };
 }
 
-/**
- * 「患者 → 出院」按回院紧迫度排序（docs/02 v4.0 第 3 节 & docs/03 G2）
- * - 超期（daysDiff < 0）置顶，且按超期天数降序（即 daysDiff 越小越靠前）
- * - 未超期按距离下一节点天数升序
- * - 无预计节点排最后
- */
 export function getOutpatientUrgency(dp, today = todayStr()) {
   let minDays = Infinity;
   let reason = '';

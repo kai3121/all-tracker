@@ -1,13 +1,19 @@
-// 设置页：14天备份提醒、编辑 21 阶段标准时长与评估点（含 D0）、演示数据、清空数据、JSON完整校验原子恢复（满足 N1、S1–S4、W4）
+// 设置页：14天备份提醒、按当前激活方案分桶编辑阶段标准时长与评估点（保留 subCycleId）、三方案演示数据、清空数据、v1–v5 JSON 完整校验原子恢复
 import { EVAL_TYPES, LANE_LABELS, genId } from '../constants.js';
-import { todayStr, isValidV2ProtocolOverrides, validateBackupPayload } from '../derive.js';
+import { todayStr, validateBackupPayload } from '../derive.js';
 import { esc, openSheet, closeOverlay, confirmDialog, showToast } from '../ui.js';
+
+function getActiveProtocolStageOverrides(ctx) {
+  const pid = ctx.protocol?.id;
+  if (ctx.protocolOverrides?.byProtocol && pid) {
+    return ctx.protocolOverrides.byProtocol[pid]?.stages || {};
+  }
+  return ctx.protocolOverrides?.stages || {};
+}
 
 function openEditStageProtocolModal(stage, ctx) {
   let draftEvals = (stage.evaluations || []).map((ev) => ({ ...ev }));
-  const stageOverrides = isValidV2ProtocolOverrides(ctx.protocolOverrides)
-    ? ctx.protocolOverrides.stages
-    : {};
+  const stageOverrides = getActiveProtocolStageOverrides(ctx);
   const hasStageOverride = Boolean(stageOverrides && stageOverrides[stage.id]);
 
   const renderModalContent = (container) => {
@@ -17,7 +23,7 @@ function openEditStageProtocolModal(stage, ctx) {
           <div style="background:var(--bg-grouped);border-radius:9px;padding:8px;margin-bottom:8px">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
               <span style="font-size:12px;font-weight:650;color:var(--text-secondary)">
-                评估点 #${idx + 1} ${ev.placeholder ? '<span class="badge badge-placeholder">待确认</span>' : ''}
+                评估点 #${idx + 1}${ev.subCycleId ? ` · <span class="badge badge-outpatient">${esc(ev.subCycleId)}</span>` : ''} ${ev.placeholder ? '<span class="badge badge-placeholder">待确认</span>' : ''}
               </span>
               <button type="button" style="color:var(--red);font-size:12px;font-weight:600" data-rm-ev="${idx}">删除</button>
             </div>
@@ -40,7 +46,7 @@ function openEditStageProtocolModal(stage, ctx) {
     container.innerHTML = `
       <div id="st-err" class="form-error" style="display:none"></div>
       <div class="form-group">
-        <label class="form-label">阶段名称（固定不可改）</label>
+        <label class="form-label">阶段名称（${esc(ctx.protocol?.shortName || '')} · 固定不可改）</label>
         <div style="padding:9px 11px;background:var(--bg-grouped);border-radius:9px;font-weight:650">${esc(stage.name)} <span style="font-weight:400;font-size:12px;color:var(--text-secondary)">(${esc(stage.id)})</span></div>
       </div>
       <div class="form-group">
@@ -82,6 +88,7 @@ function openEditStageProtocolModal(stage, ctx) {
         name: '',
         dayOffset: Math.min(15, curDur),
         type: 'MRD',
+        subCycleId: null,
         placeholder: false
       });
       renderModalContent(container);
@@ -126,6 +133,7 @@ function openEditStageProtocolModal(stage, ctx) {
           name: ev.name,
           dayOffset: ev.dayOffset,
           type: ev.type || 'OTHER',
+          subCycleId: ev.subCycleId || null,
           placeholder: false
         }))
         .sort((a, b) => a.dayOffset - b.dayOffset);
@@ -134,14 +142,14 @@ function openEditStageProtocolModal(stage, ctx) {
         durationDays: dur,
         placeholder: false,
         evaluations: cleanedEvals
-      })) {
+      }, ctx.protocol.id)) {
         closeOverlay();
         showToast(`已保存「${stage.name}」参数`);
       }
     });
 
     container.querySelector('#st-reset-single-btn')?.addEventListener('click', async () => {
-      if (await ctx.resetSingleStageOverride(stage.id)) {
+      if (await ctx.resetSingleStageOverride(stage.id, ctx.protocol.id)) {
         closeOverlay();
         showToast(`已恢复「${stage.name}」默认参数`);
       }
@@ -192,6 +200,7 @@ async function performExportJson(ctx) {
 
 export function renderSettingsView(container, ctx) {
   const { protocol, derivedPatients, theme, backupStatus } = ctx;
+  const stageOverrides = getActiveProtocolStageOverrides(ctx);
   const hasPlaceholder = protocol.stages.some(
     (s) => s.placeholder || (s.evaluations || []).some((e) => e.placeholder)
   );
@@ -220,7 +229,6 @@ export function renderSettingsView(container, ctx) {
   container.innerHTML = `
     ${backupAlertHTML}
 
-    <!-- 外观模式（W4） -->
     <div class="group-title">界面外观</div>
     <div class="group-card" style="padding:10px 12px">
       <div class="segmented-control" style="margin-bottom:0">
@@ -230,27 +238,26 @@ export function renderSettingsView(container, ctx) {
       </div>
     </div>
 
-    <!-- S2 & S3 数据管理与备份恢复 -->
-    <div class="group-title">数据管理与备份（本地离线存储 · 当前 ${derivedPatients.length} 人）</div>
+    <div class="group-title">数据管理与备份（本地离线存储 · 三方案共 ${derivedPatients.length} 人）</div>
     <div class="group-card">
       <button type="button" class="list-row" id="set-load-demo-btn">
         <div>
-          <div style="font-weight:600;color:var(--accent)">载入演示数据（100例）</div>
-          <div style="font-size:12px;color:var(--text-secondary)">载入内置 v3.0 临床查房完全版虚构患儿数据（含查房卡/用药表/并发症/三唑类联动）</div>
+          <div style="font-weight:600;color:var(--accent)">载入三方案演示数据（100例）</div>
+          <div style="font-size:12px;color:var(--text-secondary)">载入内置 v5.0 三方案虚构患儿数据（中高危 B-ALL 66 例含低危转入 · 低危 B-ALL 20 例 · T-ALL 14 例）</div>
         </div>
       </button>
 
       <button type="button" class="list-row" id="set-export-json-btn">
         <div>
           <div style="font-weight:600">备份为 JSON（导出 / iOS分享）</div>
-          <div style="font-size:12px;color:var(--text-secondary)">导出全部患者数据、化疗表、并发症记录与自定义方案参数${backupStatus?.lastDate ? ` · 上次备份 ${esc(backupStatus.lastDate)}` : ''}</div>
+          <div style="font-size:12px;color:var(--text-secondary)">导出全部三方案患者数据、化疗矩阵、17项+自定义化验与方案参数${backupStatus?.lastDate ? ` · 上次备份 ${esc(backupStatus.lastDate)}` : ''}</div>
         </div>
       </button>
 
       <button type="button" class="list-row" id="set-import-json-btn">
         <div>
           <div style="font-weight:600">从 JSON 备份恢复</div>
-          <div style="font-size:12px;color:var(--text-secondary)">选择此前导出的 .json 文件完整校验并原子恢复（自动兼容升级 v1/v2 旧备份）</div>
+          <div style="font-size:12px;color:var(--text-secondary)">完整校验并原子恢复（自动无损兼容升级 v1/v2/v3/v4 旧版备份）</div>
         </div>
       </button>
       <input type="file" id="set-import-file-input" accept=".json,application/json" style="display:none">
@@ -263,10 +270,9 @@ export function renderSettingsView(container, ctx) {
       </button>
     </div>
 
-    <!-- S1 方案各阶段标准时长与评估点设置 -->
-    <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 4px 6px">
-      <span class="group-title" style="margin:0">方案阶段标准时长与评估点（共 ${protocol.stages.length} 阶段）</span>
-      <button type="button" style="font-size:12.5px;color:var(--accent);font-weight:600" id="set-reset-proto-btn">恢复全部默认</button>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:16px 4px 6px;gap:8px;flex-wrap:wrap">
+      <span class="group-title" style="margin:0">${esc(protocol.shortName)} · 阶段标准时长与评估点（共 ${protocol.stages.length} 阶段）</span>
+      <button type="button" style="font-size:12.5px;color:var(--accent);font-weight:600" id="set-reset-proto-btn">恢复本方案默认</button>
     </div>
     ${hasPlaceholder ? `
       <div style="background:var(--amber-soft);color:var(--amber);padding:8px 12px;border-radius:10px;font-size:12.5px;margin-bottom:10px">
@@ -278,9 +284,6 @@ export function renderSettingsView(container, ctx) {
       ${protocol.stages.map((st) => {
         const evList = st.evaluations || [];
         const hasPendingEv = evList.some((e) => e.placeholder);
-        const stageOverrides = isValidV2ProtocolOverrides(ctx.protocolOverrides)
-          ? ctx.protocolOverrides.stages
-          : {};
         const isCustomized = Boolean(stageOverrides && stageOverrides[st.id]);
         return `
           <button type="button" class="list-row" data-edit-stage="${esc(st.id)}">
@@ -333,12 +336,12 @@ export function renderSettingsView(container, ctx) {
     try {
       const text = await file.text();
       parsed = JSON.parse(text);
-    } catch (e) {
+    } catch (_) {
       showToast('备份文件不是有效的 JSON 格式');
       return;
     }
 
-    const check = validateBackupPayload(parsed, ctx.rawProtocol);
+    const check = validateBackupPayload(parsed, ctx.rawProtocols || ctx.rawProtocol);
     if (!check.ok) {
       showToast(`校验未通过：${check.error}`, 3600);
       return;
@@ -384,14 +387,14 @@ export function renderSettingsView(container, ctx) {
 
   container.querySelector('#set-reset-proto-btn')?.addEventListener('click', async () => {
     const ok = await confirmDialog({
-      title: '恢复全部默认方案参数？',
-      message: '将清除对各阶段时长和评估点的全部自定义修改，恢复为 protocol.json 初始值。',
+      title: `恢复「${protocol.shortName}」默认参数？`,
+      message: `将清除对「${protocol.shortName}」各阶段时长和评估点的自定义修改，恢复为官方方案初始值。`,
       confirmText: '恢复默认',
       cancelText: '取消'
     });
     if (!ok) return;
-    if (await ctx.resetProtocolOverrides()) {
-      showToast('已恢复全部默认方案参数');
+    if (await ctx.resetProtocolOverrides(protocol.id)) {
+      showToast(`已恢复「${protocol.shortName}」默认参数`);
     }
   });
 

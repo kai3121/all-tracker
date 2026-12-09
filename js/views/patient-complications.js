@@ -11,29 +11,33 @@ import {
   todayStr,
   parseYMD,
   diffDays,
-  isTriazoleDrugName
+  isTriazoleDrugName,
+  getPatientProtocol,
+  resolveStageMeta
 } from '../derive.js';
 import { esc, openSheet, closeOverlay, confirmDialog, showToast } from '../ui.js';
 
 function clonePatient(p) {
-  return structuredClone ? structuredClone(p) : JSON.parse(JSON.stringify(p));
+  return typeof structuredClone === 'function' ? structuredClone(p) : JSON.parse(JSON.stringify(p));
 }
 
-function getTemplates(ctx) {
-  const list = ctx.protocol?.complicationTemplates;
+function getTemplates(ctx, patient = null) {
+  const proto = patient ? getPatientProtocol(patient, ctx.protocols || ctx.protocol) : ctx.protocol;
+  const list = proto?.complicationTemplates;
   return Array.isArray(list) && list.length > 0 ? list : DEFAULT_COMPLICATION_TEMPLATES;
 }
 
 // 1. 新增 / 编辑并发症基础信息与动态评估（支持 10 类预设模板一键切换，仅类型+发生日必填）
 function openComplicationBaseModal(patient, compId, ctx, defaultStageId, presetTemplateId = null) {
-  const templates = getTemplates(ctx);
+  const patientProto = getPatientProtocol(patient, ctx.protocols || ctx.protocol);
+  const templates = getTemplates(ctx, patient);
   const existing = compId ? (patient.complications || []).find((c) => c.id === compId) : null;
   const today = todayStr();
 
   const initTpl = templates.find((t) => t.id === (existing?.category || presetTemplateId || 'FN')) || templates[0];
 
   const rec = existing || {
-    stageId: defaultStageId || 'pvdl',
+    stageId: defaultStageId || patientProto?.stages?.[0]?.id || 'pvdl',
     category: initTpl.id,
     title: initTpl.label,
     onsetDate: today,
@@ -45,8 +49,18 @@ function openComplicationBaseModal(patient, compId, ctx, defaultStageId, presetT
     delayDays: null
   };
 
-  const stageOptsHTML = ctx.protocol.stages
-    .map((s) => `<option value="${esc(s.id)}" ${rec.stageId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`)
+  const stageMap = new Map();
+  for (const sh of patient.stageHistory || []) {
+    if (sh?.stageId && !stageMap.has(sh.stageId)) {
+      const meta = resolveStageMeta(sh.stageId, sh.protocolId, patient, ctx.protocols || patientProto, sh.stageName);
+      stageMap.set(sh.stageId, meta?.name || sh.stageId);
+    }
+  }
+  for (const s of patientProto?.stages || []) {
+    if (!stageMap.has(s.id)) stageMap.set(s.id, s.name);
+  }
+  const stageOptsHTML = [...stageMap.entries()]
+    .map(([sid, sname]) => `<option value="${esc(sid)}" ${rec.stageId === sid ? 'selected' : ''}>${esc(sname)}</option>`)
     .join('');
 
   const tplOptsHTML = templates
@@ -547,7 +561,8 @@ export function renderPatientComplicationsView(container, dp, ctx) {
   ` : visibleComps.map((comp) => {
     const stMeta = COMPLICATION_STATUS_META[comp.status] || COMPLICATION_STATUS_META.active;
     const impMeta = CHEMO_IMPACT_META[comp.chemoImpact] || CHEMO_IMPACT_META.none;
-    const stageName = ctx.protocol.stagesById[comp.stageId]?.short || ctx.protocol.stagesById[comp.stageId]?.name || comp.stageId;
+    const resolvedSt = resolveStageMeta(comp.stageId, null, p, ctx.protocols || ctx.protocol);
+    const stageName = resolvedSt?.short || resolvedSt?.name || comp.stageId;
     const tests = comp.tests || [];
     const treatments = comp.treatments || [];
 

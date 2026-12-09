@@ -1,0 +1,5077 @@
+{
+  "id": "cccg-t-all-2025-v1.0",
+  "name": "CCCG-T-ALL-2025",
+  "shortName": "T-ALL",
+  "tabLabel": "T-ALL",
+  "protocolVersion": "V1.0 (2025-01-21)",
+  "version": 5,
+  "accentColor": "#7C3AED",
+  "canUpgradeTo": null,
+  "upgradeRules": [],
+  "mrdTimepoints": [
+    "D19",
+    "D46",
+    "早期强化后",
+    "2×HD-MTX后",
+    "4×HD-MTX后",
+    "再诱导前",
+    "结疗前"
+  ],
+  "protocolSummary": {
+    "overview": "面向 1–18 岁儿童 T-ALL，按窗口期免疫分型分为 ETP/near-ETP（DVL+VEN 5档爬坡、间期 DNR/VEN 交替、再诱导 HD-Ara-C 2 g/m²）与 non-ETP（DVDL+Das、D46 MRD 分流 CAT+Das vs HHT 1mg/2mg 随机、再诱导 Ara-C 1 g/m²）两条主线，末段汇合维持 1/2（5×8w+4×7w）。",
+    "totalDuration": "约 124 周（868 天）",
+    "coreHighlights": [
+      "ETP/near-ETP：诱导用 VEN 替代 DNR（表 4.3.1.2.3 体重年龄 5 档，D5 半量爬坡/D6–18 全量）；间期 c2/c4 直接全量连服 7 天无爬坡",
+      "non-ETP：诱导 DVDL+Das 80 mg/m²/d；D46 MRD<0.01% 全程联用 Das（HD-MTX 与 W16 停用）；D46≥0.01% 随机 HHT 1mg vs 2mg",
+      "HD-MTX 5 g/m²（PLT>100 准入，目标稳态 65 μM），non-ETP 期间一律暂停达沙替尼",
+      "再诱导 Ara-C 剂量差异：ETP 为 2 g/m² q12h×4，non-ETP 为 1 g/m² q12h×4",
+      "维持治疗 2 共 9 周期（68 周）：第 1–5 周期 8 周含 D43 CTX+Ara-C，第 6–9 周期 7 周纯口服"
+    ]
+  },
+  "decision": {
+    "id": "t_subtype",
+    "name": "T-ALL 免疫分型主线",
+    "after": null,
+    "etp": "t_etp_ind",
+    "non_etp": "t_nonetp_ind"
+  },
+  "stages": [
+    {
+      "id": "t_etp_ind",
+      "name": "ETP诱导缓解（窗口期+DVL+VEN）",
+      "short": "ETP诱导",
+      "lane": "etp",
+      "order": 1,
+      "durationDays": 28,
+      "placeholder": false,
+      "next": [
+        "t_etp_cat_ind"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_ind_it1",
+          "name": "D6 首次三联鞘注(IT)",
+          "dayOffset": 6,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_ind_it2",
+          "name": "D9 三联鞘注(IT)",
+          "dayOffset": 9,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_ind_it3",
+          "name": "D13 三联鞘注(IT)",
+          "dayOffset": 13,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_ind_it4",
+          "name": "D16 三联鞘注(IT)",
+          "dayOffset": 16,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_ind_d19_mrd",
+          "name": "D19 流式/NGS MRD评估",
+          "dayOffset": 19,
+          "type": "MRD",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_ind_d19_bm",
+          "name": "D19 骨髓涂片形态学",
+          "dayOffset": 19,
+          "type": "BM",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_ind_it5",
+          "name": "D20 三联鞘注(IT)",
+          "dayOffset": 20,
+          "type": "LP",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "窗口期 地塞米松（DEX）：6 mg/m²/d，静滴/口服，bid，D1–4（水化防 TLS）",
+        "地塞米松（DEX）：8 mg/m²/d，静滴/口服，bid，D5–28",
+        "长春新碱（VCR）：1.5 mg/m²（Max 2 mg），静注，D5、12、19、26",
+        "维奈克拉（VEN，替代DNR）：按体重年龄5档（表4.3.1.2.3），D5 半量爬坡、D6–18 全量，随餐口服 qd",
+        "培门冬酶（PEG-ASP）：2000 U/m²，肌注，D6、26",
+        "三联鞘注（IT）：D6、9、13、16、20（共 5 次）"
+      ],
+      "startCriteria": [
+        "窗口期 3 天内经免疫分型确认为 ETP 或 near-ETP T-ALL"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "VEN D5 半量爬坡与停药线（表 4.3.1.2.3）",
+          "detail": "D5 半量开始密观 TLS，无 TLS 时 D6 增至全量；发热感染或 WBC<1.0 随时停 VEN，待 WBC≥1.5 且 ANC≥0.3 恢复（目标 10–14 剂）；避免合用三唑类/CYP3A4 抑制剂。"
+        },
+        {
+          "level": "warning",
+          "title": "诱导期共 5 次鞘注",
+          "detail": "D6/9/13/16/20 行三联鞘注；D6 PLT<50 或 WBC≥50 可推迟至 D7（最迟 D10）。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_dex0",
+          "drug": "地塞米松 (DEX·窗口期)",
+          "calcType": "bsa",
+          "unitDose": 6,
+          "unit": "mg",
+          "perUnit": "6 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服/静滴，bid",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 4,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": ""
+        },
+        {
+          "id": "t_etp_dex",
+          "drug": "地塞米松 (DEX)",
+          "calcType": "bsa",
+          "unitDose": 8,
+          "unit": "mg",
+          "perUnit": "8 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服/静滴，bid",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 5,
+          "endDay": 28,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": ""
+        },
+        {
+          "id": "t_etp_vcr",
+          "drug": "长春新碱 (VCR)",
+          "calcType": "bsa_cap",
+          "unitDose": 1.5,
+          "unit": "mg",
+          "perUnit": "1.5 mg/m² (Max 2 mg)",
+          "maxDose": 2,
+          "blinaConfig": null,
+          "route": "静注，qd",
+          "scheduleMode": "days",
+          "days": [
+            5,
+            12,
+            19,
+            26
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "VCR",
+          "note": ""
+        },
+        {
+          "id": "t_etp_ven",
+          "drug": "维奈克拉 (VEN·D5爬坡)",
+          "calcType": "weight_age_ven_tall",
+          "unitDose": null,
+          "unit": "mg",
+          "perUnit": "按表4.3.1.2.3（D5半量/D6-18全量）",
+          "maxDose": 400,
+          "blinaConfig": null,
+          "route": "口服，qd（随餐）",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 5,
+          "endDay": 18,
+          "dnrMgPerM2": null,
+          "drugTag": "VEN",
+          "note": "D5半量爬坡防TLS，D6-18全量；WBC<1.0或发热停用",
+          "hasRampDay": true
+        },
+        {
+          "id": "t_etp_asp",
+          "drug": "培门冬酶 (PEG-ASP)",
+          "calcType": "bsa",
+          "unitDose": 2000,
+          "unit": "U",
+          "perUnit": "2000 U/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "肌注，qd",
+          "scheduleMode": "days",
+          "days": [
+            6,
+            26
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "PEGASP",
+          "note": ""
+        },
+        {
+          "id": "t_etp_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            6,
+            9,
+            13,
+            16,
+            20
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_etp_cat_ind",
+      "name": "ETP CAT诱导（D29–46）",
+      "short": "ETP CAT诱导",
+      "lane": "etp",
+      "order": 2,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_etp_cat_early"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_cati_it",
+          "name": "D29 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_cati_d46_mrd",
+          "name": "D46 流式/NGS MRD评估",
+          "dayOffset": 18,
+          "type": "MRD",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_cati_d46_bm",
+          "name": "D46 骨髓涂片形态学",
+          "dayOffset": 18,
+          "type": "BM",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "环磷酰胺（CTX）：1000 mg/m²，静滴，D1（总 D29）",
+        "阿糖胞苷（Ara-C）：50 mg/m²，皮下/静滴，q12h，D1–7",
+        "巯嘌呤（6-MP）：40 mg/m²/d，口服，qn，D1–7",
+        "三联鞘注（IT）：D1（总 D29）"
+      ],
+      "startCriteria": [
+        "诱导 D29 起；D46 完成骨穿与 MRD 评估"
+      ],
+      "precautions": [
+        {
+          "level": "warning",
+          "title": "D46 MRD 监测与后续强化",
+          "detail": "D46 MRD ≥ 0.01% 者在早期强化 CAT 结束后须复查 MRD，若仍 ≥ 0.1% 评估造血干细胞移植（HSCT）。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_cati_ctx",
+          "drug": "环磷酰胺 (CTX)",
+          "calcType": "bsa",
+          "unitDose": 1000,
+          "unit": "mg",
+          "perUnit": "1000 mg/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，qd",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "水化+美司钠"
+        },
+        {
+          "id": "t_etp_cati_arac",
+          "drug": "阿糖胞苷 (Ara-C)",
+          "calcType": "bsa",
+          "unitDose": 50,
+          "unit": "mg",
+          "perUnit": "50 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "皮下或静滴，q12h",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "每日2次(q12h)"
+        },
+        {
+          "id": "t_etp_cati_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 40,
+          "unit": "mg",
+          "perUnit": "40 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        },
+        {
+          "id": "t_etp_cati_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_etp_cat_early",
+      "name": "ETP 早期强化 CAT",
+      "short": "ETP早期强化",
+      "lane": "etp",
+      "order": 3,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_etp_hdmtx1"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_cate_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_cate_mrd",
+          "name": "早期强化后 MRD评估（D46≥0.01%者必查）",
+          "dayOffset": 21,
+          "type": "MRD",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "环磷酰胺（CTX）：1000 mg/m²，静滴，D1",
+        "阿糖胞苷（Ara-C）：50 mg/m²，皮下/静滴，q12h，D1–7",
+        "巯嘌呤（6-MP）：40 mg/m²/d，口服，qn，D1–7",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "CAT 诱导结束 2 周后；WBC<2.0 或 ANC<0.5 可推迟最多 1 周，仍不达标 6-MP/Ara-C 减半"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "HSCT 移植指征节点",
+          "detail": "D46 MRD ≥ 0.01% 者本阶段后复查 MRD，若 ≥ 0.1% 考虑桥接 HSCT。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_cate_ctx",
+          "drug": "环磷酰胺 (CTX)",
+          "calcType": "bsa",
+          "unitDose": 1000,
+          "unit": "mg",
+          "perUnit": "1000 mg/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，qd",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "水化+美司钠"
+        },
+        {
+          "id": "t_etp_cate_arac",
+          "drug": "阿糖胞苷 (Ara-C)",
+          "calcType": "bsa",
+          "unitDose": 50,
+          "unit": "mg",
+          "perUnit": "50 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "皮下或静滴，q12h",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "每日2次(q12h)"
+        },
+        {
+          "id": "t_etp_cate_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 40,
+          "unit": "mg",
+          "perUnit": "40 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        },
+        {
+          "id": "t_etp_cate_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_etp_hdmtx1",
+      "name": "HD-MTX 巩固第1次（5 g/m²）",
+      "short": "HD-MTX #1",
+      "lane": "etp",
+      "order": 4,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_etp_hdmtx2"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_hdmtx1_ccr",
+          "name": "首次HD-MTX前校正CCR/肾图与肝肾功",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_hdmtx1_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_hdmtx1_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天"
+        },
+        {
+          "id": "t_etp_hdmtx1_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_etp_hdmtx1_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_etp_hdmtx1_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_etp_hdmtx2",
+      "name": "HD-MTX 巩固第2次（5 g/m²）",
+      "short": "HD-MTX #2",
+      "lane": "etp",
+      "order": 5,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_etp_hdmtx3"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_hdmtx2_lft",
+          "name": "化疗前肝肾功能评估",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_hdmtx2_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_hdmtx2_mrd",
+          "name": "2×HD-MTX后 MRD评估（既往阳性者必查）",
+          "dayOffset": 14,
+          "type": "MRD",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_hdmtx2_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天"
+        },
+        {
+          "id": "t_etp_hdmtx2_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_etp_hdmtx2_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_etp_hdmtx2_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_etp_hdmtx3",
+      "name": "HD-MTX 巩固第3次（5 g/m²）",
+      "short": "HD-MTX #3",
+      "lane": "etp",
+      "order": 6,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_etp_hdmtx4"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_hdmtx3_lft",
+          "name": "化疗前肝肾功能评估",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_hdmtx3_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_hdmtx3_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天"
+        },
+        {
+          "id": "t_etp_hdmtx3_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_etp_hdmtx3_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_etp_hdmtx3_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_etp_hdmtx4",
+      "name": "HD-MTX 巩固第4次（5 g/m²）",
+      "short": "HD-MTX #4",
+      "lane": "etp",
+      "order": 7,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_etp_interim"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_hdmtx4_lft",
+          "name": "化疗前肝肾功能评估",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_hdmtx4_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_etp_hdmtx4_mrd",
+          "name": "4×HD-MTX后 MRD评估（既往阳性者必查）",
+          "dayOffset": 14,
+          "type": "MRD",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_hdmtx4_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天"
+        },
+        {
+          "id": "t_etp_hdmtx4_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_etp_hdmtx4_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_etp_hdmtx4_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_etp_interim",
+      "name": "ETP 间期治疗（DNR/VEN交替 W1–15）",
+      "short": "ETP间期(W1-15)",
+      "lane": "etp",
+      "order": 8,
+      "durationDays": 105,
+      "placeholder": false,
+      "next": [
+        "t_etp_reind"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_int_w1_it",
+          "name": "W1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c1"
+        },
+        {
+          "id": "t_etp_int_w1_ecg",
+          "name": "W1 肝功+心超/心电图(DNR前)",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c1"
+        },
+        {
+          "id": "t_etp_int_w4_it",
+          "name": "W4 三联鞘注(IT)",
+          "dayOffset": 22,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c2"
+        },
+        {
+          "id": "t_etp_int_w4_lft",
+          "name": "W4 化疗前肝功能(VEN周期)",
+          "dayOffset": 22,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c2"
+        },
+        {
+          "id": "t_etp_int_w7_it",
+          "name": "W7 三联鞘注(IT)",
+          "dayOffset": 43,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c3"
+        },
+        {
+          "id": "t_etp_int_w7_ecg",
+          "name": "W7 肝功+心超/心电图(DNR前)",
+          "dayOffset": 43,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c3"
+        },
+        {
+          "id": "t_etp_int_w10_it",
+          "name": "W10 三联鞘注(IT)",
+          "dayOffset": 64,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c4"
+        },
+        {
+          "id": "t_etp_int_w10_lft",
+          "name": "W10 化疗前肝功能(VEN周期)",
+          "dayOffset": 64,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c4"
+        },
+        {
+          "id": "t_etp_int_w13_it",
+          "name": "W13 三联鞘注(IT)",
+          "dayOffset": 85,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c5"
+        },
+        {
+          "id": "t_etp_int_w13_ecg",
+          "name": "W13 肝功+心超/心电图(DNR前)",
+          "dayOffset": 85,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c5"
+        }
+      ],
+      "regimen": [
+        "共 5 周期（W1–15，每周期 21 天）：第 1、3、5 周期用 DNR 方案，第 2、4 周期用 VEN 方案",
+        "DNR 周期（c1/c3/c5）：DEX 12 D1–5 + VCR 1.5 D1 + DNR 25 D1 + PEG-ASP 2000 D3 + 6-MP 25 D1–21 + IT D1",
+        "VEN 周期（c2/c4）：DEX 12 D1–5 + VCR 1.5 D1 + VEN（表4.3.1.2.3全量无爬坡）D1–7 + PEG-ASP 2000 D3 + 6-MP 25 D8–21（首周不服6-MP）+ IT D1"
+      ],
+      "startCriteria": [
+        "每周查血常规；W1/4/7/10/13 化疗前查肝功能；用 DNR 前查心超和心电图"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "VEN 周期无爬坡且首周不服 6-MP",
+          "detail": "c2/c4（W4/W10）VEN 按体重年龄5档直接全量连服 7 天，6-MP 自 D8 起口服；合用三唑类抗真菌药须大幅减量。"
+        }
+      ],
+      "weekRange": [
+        1,
+        15
+      ],
+      "subCycles": [
+        {
+          "id": "c1",
+          "label": "第1周期(W1-3 · DNR)",
+          "weekStart": 1,
+          "weekEnd": 3,
+          "days": 21,
+          "drug": "DNR"
+        },
+        {
+          "id": "c2",
+          "label": "第2周期(W4-6 · VEN)",
+          "weekStart": 4,
+          "weekEnd": 6,
+          "days": 21,
+          "drug": "VEN"
+        },
+        {
+          "id": "c3",
+          "label": "第3周期(W7-9 · DNR)",
+          "weekStart": 7,
+          "weekEnd": 9,
+          "days": 21,
+          "drug": "DNR"
+        },
+        {
+          "id": "c4",
+          "label": "第4周期(W10-12 · VEN)",
+          "weekStart": 10,
+          "weekEnd": 12,
+          "days": 21,
+          "drug": "VEN"
+        },
+        {
+          "id": "c5",
+          "label": "第5周期(W13-15 · DNR)",
+          "weekStart": 13,
+          "weekEnd": 15,
+          "days": 21,
+          "drug": "DNR"
+        }
+      ],
+      "weeks": [
+        {
+          "week": 1,
+          "summary": "W1（DNR周期）"
+        },
+        {
+          "week": 2,
+          "summary": "W2（DNR周期）"
+        },
+        {
+          "week": 3,
+          "summary": "W3（DNR周期）"
+        },
+        {
+          "week": 4,
+          "summary": "W4（VEN周期）"
+        },
+        {
+          "week": 5,
+          "summary": "W5（VEN周期）"
+        },
+        {
+          "week": 6,
+          "summary": "W6（VEN周期）"
+        },
+        {
+          "week": 7,
+          "summary": "W7（DNR周期）"
+        },
+        {
+          "week": 8,
+          "summary": "W8（DNR周期）"
+        },
+        {
+          "week": 9,
+          "summary": "W9（DNR周期）"
+        },
+        {
+          "week": 10,
+          "summary": "W10（VEN周期）"
+        },
+        {
+          "week": 11,
+          "summary": "W11（VEN周期）"
+        },
+        {
+          "week": 12,
+          "summary": "W12（VEN周期）"
+        },
+        {
+          "week": 13,
+          "summary": "W13（DNR周期）"
+        },
+        {
+          "week": 14,
+          "summary": "W14（DNR周期）"
+        },
+        {
+          "week": 15,
+          "summary": "W15（DNR周期）"
+        }
+      ],
+      "cycleConfig": null,
+      "chemoTemplates": null,
+      "chemoTemplatesByVariant": {
+        "dnr": [
+          {
+            "id": "t_etp_id_dex",
+            "drug": "地塞米松 (DEX)",
+            "calcType": "bsa",
+            "unitDose": 12,
+            "unit": "mg",
+            "perUnit": "12 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 5,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_etp_id_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_etp_id_dnr",
+            "drug": "柔红霉素 (DNR)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": 25,
+            "drugTag": "DNR",
+            "note": ""
+          },
+          {
+            "id": "t_etp_id_asp",
+            "drug": "培门冬酶 (PEG-ASP)",
+            "calcType": "bsa",
+            "unitDose": 2000,
+            "unit": "U",
+            "perUnit": "2000 U/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "肌注，qd",
+            "scheduleMode": "days",
+            "days": [
+              3
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "PEGASP",
+            "note": ""
+          },
+          {
+            "id": "t_etp_id_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_etp_id_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ],
+        "ven": [
+          {
+            "id": "t_etp_iv_dex",
+            "drug": "地塞米松 (DEX)",
+            "calcType": "bsa",
+            "unitDose": 12,
+            "unit": "mg",
+            "perUnit": "12 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 5,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_etp_iv_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_etp_iv_ven",
+            "drug": "维奈克拉 (VEN·全量)",
+            "calcType": "weight_age_ven_tall",
+            "unitDose": null,
+            "unit": "mg",
+            "perUnit": "按表4.3.1.2.3全量(无爬坡)",
+            "maxDose": 400,
+            "blinaConfig": null,
+            "route": "口服，qd（随餐）",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 7,
+            "dnrMgPerM2": null,
+            "drugTag": "VEN",
+            "note": "间期直接全量连服7天",
+            "hasRampDay": false
+          },
+          {
+            "id": "t_etp_iv_asp",
+            "drug": "培门冬酶 (PEG-ASP)",
+            "calcType": "bsa",
+            "unitDose": 2000,
+            "unit": "U",
+            "perUnit": "2000 U/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "肌注，qd",
+            "scheduleMode": "days",
+            "days": [
+              3
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "PEGASP",
+            "note": ""
+          },
+          {
+            "id": "t_etp_iv_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 8,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": "VEN周不服6-MP，D8起服"
+          },
+          {
+            "id": "t_etp_iv_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "t_etp_reind",
+      "name": "ETP 再诱导治疗（W16–18 · HD-Ara-C 2g）",
+      "short": "ETP再诱导",
+      "lane": "etp",
+      "order": 9,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_maint1"
+      ],
+      "evaluations": [
+        {
+          "id": "t_etp_reind_w16_it",
+          "name": "W16 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "w16"
+        },
+        {
+          "id": "t_etp_reind_w16_lft",
+          "name": "W16 化疗前肝功能",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "w16"
+        }
+      ],
+      "regimen": [
+        "大剂量阿糖胞苷（HD-Ara-C）：2 g/m²，静滴，q12h，D1–2（共 4 次）",
+        "地塞米松（DEX）：8 mg/m²/d，口服/静滴，bid，D1–7、D15–21",
+        "长春新碱（VCR）：1.5 mg/m²（Max 2 mg），静注，D1、8、15",
+        "培门冬酶（PEG-ASP）：2000 U/m²，肌注，D3",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "WBC>2.0×10⁹/L、ANC>0.5×10⁹/L 且 PLT>100×10⁹/L，临床状态良好"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "ETP 再诱导 HD-Ara-C 为 2 g/m²",
+          "detail": "区别于 non-ETP 的 1 g/m²；密切监测 Ara-C 神经/肺毒性及眼部激素滴眼预防结膜炎。"
+        }
+      ],
+      "weekRange": [
+        16,
+        18
+      ],
+      "subCycles": [
+        {
+          "id": "w16",
+          "label": "W16（HD-Ara-C 2g+DEX+VCR+ASP+IT）",
+          "weekStart": 16,
+          "weekEnd": 16,
+          "days": 7
+        },
+        {
+          "id": "w17",
+          "label": "W17（VCR，停DEX）",
+          "weekStart": 17,
+          "weekEnd": 17,
+          "days": 7
+        },
+        {
+          "id": "w18",
+          "label": "W18（DEX+VCR）",
+          "weekStart": 18,
+          "weekEnd": 18,
+          "days": 7
+        }
+      ],
+      "weeks": [
+        {
+          "week": 16,
+          "summary": "HD-Ara-C 2g/m² q12h D1–2 + DEX D1–7 + VCR D1 + PEG-ASP D3 + IT D1"
+        },
+        {
+          "week": 17,
+          "summary": "VCR D8（停 DEX）"
+        },
+        {
+          "week": 18,
+          "summary": "DEX D15–21 + VCR D15"
+        }
+      ],
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_etp_r_arac",
+          "drug": "大剂量阿糖胞苷 (HD-Ara-C)",
+          "calcType": "bsa",
+          "unitDose": 2,
+          "unit": "g",
+          "perUnit": "2 g/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，q12h (每日2次)",
+          "scheduleMode": "days",
+          "days": [
+            1,
+            2
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "每日2次共4剂"
+        },
+        {
+          "id": "t_etp_r_dex1",
+          "drug": "地塞米松 (DEX·W16)",
+          "calcType": "bsa",
+          "unitDose": 8,
+          "unit": "mg",
+          "perUnit": "8 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服/静滴，bid",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": ""
+        },
+        {
+          "id": "t_etp_r_dex2",
+          "drug": "地塞米松 (DEX·W18)",
+          "calcType": "bsa",
+          "unitDose": 8,
+          "unit": "mg",
+          "perUnit": "8 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服/静滴，bid",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 15,
+          "endDay": 21,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": ""
+        },
+        {
+          "id": "t_etp_r_vcr",
+          "drug": "长春新碱 (VCR)",
+          "calcType": "bsa_cap",
+          "unitDose": 1.5,
+          "unit": "mg",
+          "perUnit": "1.5 mg/m² (Max 2 mg)",
+          "maxDose": 2,
+          "blinaConfig": null,
+          "route": "静注，qd",
+          "scheduleMode": "days",
+          "days": [
+            1,
+            8,
+            15
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "VCR",
+          "note": ""
+        },
+        {
+          "id": "t_etp_r_asp",
+          "drug": "培门冬酶 (PEG-ASP)",
+          "calcType": "bsa",
+          "unitDose": 2000,
+          "unit": "U",
+          "perUnit": "2000 U/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "肌注，qd",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "PEGASP",
+          "note": ""
+        },
+        {
+          "id": "t_etp_r_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_ind",
+      "name": "non-ETP诱导缓解（窗口期+DVDL+Das）",
+      "short": "non-ETP诱导",
+      "lane": "non_etp",
+      "order": 1,
+      "durationDays": 28,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_cat_ind"
+      ],
+      "evaluations": [
+        {
+          "id": "t_ne_ind_it1",
+          "name": "D6 首次三联鞘注(IT)",
+          "dayOffset": 6,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_ind_it2",
+          "name": "D9 三联鞘注(IT)",
+          "dayOffset": 9,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_ind_it3",
+          "name": "D13 三联鞘注(IT)",
+          "dayOffset": 13,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_ind_it4",
+          "name": "D16 三联鞘注(IT)",
+          "dayOffset": 16,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_ind_d19_mrd",
+          "name": "D19 流式/NGS MRD评估",
+          "dayOffset": 19,
+          "type": "MRD",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_ind_d19_bm",
+          "name": "D19 骨髓涂片形态学",
+          "dayOffset": 19,
+          "type": "BM",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_ind_it5",
+          "name": "D20 三联鞘注(IT)",
+          "dayOffset": 20,
+          "type": "LP",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "窗口期 地塞米松（DEX）：6 mg/m²/d，静滴/口服，bid，D1–4",
+        "地塞米松（DEX）：8 mg/m²/d，静滴/口服，bid，D5–28",
+        "长春新碱（VCR）：1.5 mg/m²（Max 2 mg），静注，D5、12、19、26",
+        "柔红霉素（DNR）：25 mg/m²，静滴，D5、12（D12粒缺推迟，最迟 D19）",
+        "达沙替尼（Das）：80 mg/m²/d，口服，qd（不耐受可分两次），D5–28",
+        "培门冬酶（PEG-ASP）：2000 U/m²，肌注，D6、26；三联鞘注（IT）：D6、9、13、16、20"
+      ],
+      "startCriteria": [
+        "窗口期 3 天内免疫分型确认为 non-ETP T-ALL"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "达沙替尼 TLS 防护与真菌用药避坑",
+          "detail": "WBC≥50 严防 TLS；诱导期血象异常非停 Das 指征；霉菌感染首选卡泊芬净/米卡芬净，避免三唑类增加蒽环/VCR 毒性。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_ne_dex0",
+          "drug": "地塞米松 (DEX·窗口期)",
+          "calcType": "bsa",
+          "unitDose": 6,
+          "unit": "mg",
+          "perUnit": "6 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服/静滴，bid",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 4,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": ""
+        },
+        {
+          "id": "t_ne_dex",
+          "drug": "地塞米松 (DEX)",
+          "calcType": "bsa",
+          "unitDose": 8,
+          "unit": "mg",
+          "perUnit": "8 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服/静滴，bid",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 5,
+          "endDay": 28,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": ""
+        },
+        {
+          "id": "t_ne_vcr",
+          "drug": "长春新碱 (VCR)",
+          "calcType": "bsa_cap",
+          "unitDose": 1.5,
+          "unit": "mg",
+          "perUnit": "1.5 mg/m² (Max 2 mg)",
+          "maxDose": 2,
+          "blinaConfig": null,
+          "route": "静注，qd",
+          "scheduleMode": "days",
+          "days": [
+            5,
+            12,
+            19,
+            26
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "VCR",
+          "note": ""
+        },
+        {
+          "id": "t_ne_dnr",
+          "drug": "柔红霉素 (DNR)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，qd",
+          "scheduleMode": "days",
+          "days": [
+            5,
+            12
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": 25,
+          "drugTag": "DNR",
+          "note": ""
+        },
+        {
+          "id": "t_ne_das",
+          "drug": "达沙替尼 (Das)",
+          "calcType": "bsa",
+          "unitDose": 80,
+          "unit": "mg",
+          "perUnit": "80 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qd",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 5,
+          "endDay": 28,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "不耐受可分两次口服；尽量不停药"
+        },
+        {
+          "id": "t_ne_asp",
+          "drug": "培门冬酶 (PEG-ASP)",
+          "calcType": "bsa",
+          "unitDose": 2000,
+          "unit": "U",
+          "perUnit": "2000 U/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "肌注，qd",
+          "scheduleMode": "days",
+          "days": [
+            6,
+            26
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "PEGASP",
+          "note": ""
+        },
+        {
+          "id": "t_ne_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            6,
+            9,
+            13,
+            16,
+            20
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_cat_ind",
+      "name": "non-ETP CAT诱导（D29–46）",
+      "short": "non-ETP CAT",
+      "lane": "non_etp",
+      "order": 2,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_cat_das",
+        "t_nonetp_hht_a",
+        "t_nonetp_hht_b"
+      ],
+      "evaluations": [
+        {
+          "id": "t_ne_cati_it",
+          "name": "D29 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_cati_d46_mrd",
+          "name": "D46 流式/NGS MRD（决定Das或HHT随机）",
+          "dayOffset": 18,
+          "type": "MRD",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_cati_d46_bm",
+          "name": "D46 骨髓涂片形态学",
+          "dayOffset": 18,
+          "type": "BM",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "环磷酰胺（CTX）：1000 mg/m²，静滴，D1（总 D29）",
+        "阿糖胞苷（Ara-C）：50 mg/m²，皮下/静滴，q12h，D1–7",
+        "巯嘌呤（6-MP）：40 mg/m²/d，口服，qn，D1–7；三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "诱导 D29 起；D46 MRD < 0.01% → CAT+Das；D46 MRD ≥ 0.01% → HHT A/B 随机"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "D46 MRD 三分支决策点",
+          "detail": "D46 MRD < 0.01% 进 CAT+Das 且全程联用达沙替尼（HD-MTX与W16除外）；D46 MRD ≥ 0.01% 进 HHT 1 mg/m²（A组）或 2 mg/m²（B组）随机对照。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_ne_cati_ctx",
+          "drug": "环磷酰胺 (CTX)",
+          "calcType": "bsa",
+          "unitDose": 1000,
+          "unit": "mg",
+          "perUnit": "1000 mg/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，qd",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "水化+美司钠"
+        },
+        {
+          "id": "t_ne_cati_arac",
+          "drug": "阿糖胞苷 (Ara-C)",
+          "calcType": "bsa",
+          "unitDose": 50,
+          "unit": "mg",
+          "perUnit": "50 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "皮下或静滴，q12h",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "每日2次(q12h)"
+        },
+        {
+          "id": "t_ne_cati_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 40,
+          "unit": "mg",
+          "perUnit": "40 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        },
+        {
+          "id": "t_ne_cati_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_cat_das",
+      "name": "CAT+Das 早期强化（D46<0.01%）",
+      "short": "CAT+Das",
+      "lane": "non_etp_das",
+      "order": 3,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_hdmtx1"
+      ],
+      "evaluations": [
+        {
+          "id": "t_ne_catd_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "环磷酰胺（CTX）：1000 mg/m²，静滴，D1；阿糖胞苷（Ara-C）：50 mg/m² q12h D1–7",
+        "巯嘌呤（6-MP）：40 mg/m²/d 口服 qn D1–7；达沙替尼（Das）：80 mg/m²/d 口服 qd D1–7",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "D46 MRD < 0.01%；WBC<2.0 或 ANC<0.5 可推迟最多 1 周，仍不达标 6-MP/Ara-C 减半"
+      ],
+      "precautions": [
+        {
+          "level": "info",
+          "title": "进入 HD-MTX 前须停 Das",
+          "detail": "本阶段结束后进入 4×HD-MTX 巩固时须暂停达沙替尼。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_ne_catd_ctx",
+          "drug": "环磷酰胺 (CTX)",
+          "calcType": "bsa",
+          "unitDose": 1000,
+          "unit": "mg",
+          "perUnit": "1000 mg/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，qd",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "水化+美司钠"
+        },
+        {
+          "id": "t_ne_catd_arac",
+          "drug": "阿糖胞苷 (Ara-C)",
+          "calcType": "bsa",
+          "unitDose": 50,
+          "unit": "mg",
+          "perUnit": "50 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "皮下或静滴，q12h",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "每日2次(q12h)"
+        },
+        {
+          "id": "t_ne_catd_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 40,
+          "unit": "mg",
+          "perUnit": "40 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        },
+        {
+          "id": "t_ne_catd_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_ne_catd_das",
+          "drug": "达沙替尼 (Das)",
+          "calcType": "bsa",
+          "unitDose": 80,
+          "unit": "mg",
+          "perUnit": "80 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qd",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "D46 MRD<0.01%联合达沙替尼"
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_hht_a",
+      "name": "HHT 随机 A 组（1 mg/m² · D46≥0.01%）",
+      "short": "HHT A(1mg)",
+      "lane": "non_etp_hht_a",
+      "order": 3,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_hdmtx1"
+      ],
+      "evaluations": [
+        {
+          "id": "t_ne_hhta_ecg",
+          "name": "HHT 前心超/心电图与肝功",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_hhta_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_hhta_mrd",
+          "name": "早期强化后 MRD 复查",
+          "dayOffset": 21,
+          "type": "MRD",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "高三尖杉酯碱（HHT·A组）：1 mg/m²/d，静滴 >1h，D1–7",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "D46 MRD ≥ 0.01% 随机入 A 组；WBC≥2.0 或 ANC≥0.5 启动"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "HHT 心脏毒性与给药后低血压监测",
+          "detail": "给药前查心超/心电图，输注 >1h，监测窦速/早搏/ST-T 改变及给药后 4h 血压下降；结束后必复查 MRD。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_ne_hhta_hht",
+          "drug": "高三尖杉酯碱 (HHT·A组)",
+          "calcType": "bsa",
+          "unitDose": 1,
+          "unit": "mg",
+          "perUnit": "1 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，>1h qd",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "监测心电图、肝功及给药后4h血压"
+        },
+        {
+          "id": "t_ne_hhta_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_hht_b",
+      "name": "HHT 随机 B 组（2 mg/m² · D46≥0.01%）",
+      "short": "HHT B(2mg)",
+      "lane": "non_etp_hht_b",
+      "order": 3,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_hdmtx1"
+      ],
+      "evaluations": [
+        {
+          "id": "t_ne_hhtb_ecg",
+          "name": "HHT 前心超/心电图与肝功",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_hhtb_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_ne_hhtb_mrd",
+          "name": "早期强化后 MRD 复查",
+          "dayOffset": 21,
+          "type": "MRD",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "高三尖杉酯碱（HHT·B组）：2 mg/m²/d，静滴 >2h，D1–7",
+        "三联鞘注（IT）：D1"
+      ],
+      "startCriteria": [
+        "D46 MRD ≥ 0.01% 随机入 B 组；WBC≥2.0 或 ANC≥0.5 启动"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "HHT 2 mg/m² 严格静滴 >2h 与心脏监测",
+          "detail": "B 组剂量加倍须慢滴 >2h，严密监测心电图/血压/肝功；结束后必复查 MRD。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_ne_hhtb_hht",
+          "drug": "高三尖杉酯碱 (HHT·B组)",
+          "calcType": "bsa",
+          "unitDose": 2,
+          "unit": "mg",
+          "perUnit": "2 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，>2h qd",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 7,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "慢滴>2h；严密监测心电图及血压"
+        },
+        {
+          "id": "t_ne_hhtb_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_hdmtx1",
+      "name": "HD-MTX 巩固第1次（5 g/m²）",
+      "short": "HD-MTX #1",
+      "lane": "non_etp",
+      "order": 4,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_hdmtx2"
+      ],
+      "evaluations": [
+        {
+          "id": "t_nonetp_hdmtx1_ccr",
+          "name": "首次HD-MTX前校正CCR/肾图与肝肾功",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_nonetp_hdmtx1_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1",
+        "达沙替尼（Das）：HD-MTX 巩固期间一律暂停使用！"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        },
+        {
+          "level": "danger",
+          "title": "HD-MTX 期间必须暂停达沙替尼",
+          "detail": "达沙替尼与 HD-MTX 同用显著增加排泄延迟及毒性风险，本阶段暂停 Das，巩固结束进入间期再恢复。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_nonetp_hdmtx1_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天；期间停达沙替尼"
+        },
+        {
+          "id": "t_nonetp_hdmtx1_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_nonetp_hdmtx1_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_nonetp_hdmtx1_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_hdmtx2",
+      "name": "HD-MTX 巩固第2次（5 g/m²）",
+      "short": "HD-MTX #2",
+      "lane": "non_etp",
+      "order": 5,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_hdmtx3"
+      ],
+      "evaluations": [
+        {
+          "id": "t_nonetp_hdmtx2_lft",
+          "name": "化疗前肝肾功能评估",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_nonetp_hdmtx2_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_nonetp_hdmtx2_mrd",
+          "name": "2×HD-MTX后 MRD评估（既往阳性者必查）",
+          "dayOffset": 14,
+          "type": "MRD",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1",
+        "达沙替尼（Das）：HD-MTX 巩固期间一律暂停使用！"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        },
+        {
+          "level": "danger",
+          "title": "HD-MTX 期间必须暂停达沙替尼",
+          "detail": "达沙替尼与 HD-MTX 同用显著增加排泄延迟及毒性风险，本阶段暂停 Das，巩固结束进入间期再恢复。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_nonetp_hdmtx2_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天；期间停达沙替尼"
+        },
+        {
+          "id": "t_nonetp_hdmtx2_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_nonetp_hdmtx2_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_nonetp_hdmtx2_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_hdmtx3",
+      "name": "HD-MTX 巩固第3次（5 g/m²）",
+      "short": "HD-MTX #3",
+      "lane": "non_etp",
+      "order": 6,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_hdmtx4"
+      ],
+      "evaluations": [
+        {
+          "id": "t_nonetp_hdmtx3_lft",
+          "name": "化疗前肝肾功能评估",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_nonetp_hdmtx3_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1",
+        "达沙替尼（Das）：HD-MTX 巩固期间一律暂停使用！"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        },
+        {
+          "level": "danger",
+          "title": "HD-MTX 期间必须暂停达沙替尼",
+          "detail": "达沙替尼与 HD-MTX 同用显著增加排泄延迟及毒性风险，本阶段暂停 Das，巩固结束进入间期再恢复。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_nonetp_hdmtx3_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天；期间停达沙替尼"
+        },
+        {
+          "id": "t_nonetp_hdmtx3_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_nonetp_hdmtx3_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_nonetp_hdmtx3_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_hdmtx4",
+      "name": "HD-MTX 巩固第4次（5 g/m²）",
+      "short": "HD-MTX #4",
+      "lane": "non_etp",
+      "order": 7,
+      "durationDays": 14,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_interim"
+      ],
+      "evaluations": [
+        {
+          "id": "t_nonetp_hdmtx4_lft",
+          "name": "化疗前肝肾功能评估",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false
+        },
+        {
+          "id": "t_nonetp_hdmtx4_it",
+          "name": "D1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false
+        },
+        {
+          "id": "t_nonetp_hdmtx4_mrd",
+          "name": "4×HD-MTX后 MRD评估（既往阳性者必查）",
+          "dayOffset": 14,
+          "type": "MRD",
+          "placeholder": false
+        }
+      ],
+      "regimen": [
+        "甲氨蝶呤（HD-MTX）：5 g/m²，24h 静脉滴注，D1（目标稳态 65 μM；水化 3600 ml/m²/d）",
+        "亚叶酸钙（CF）：MTX 开始后 42h 起 15 mg/m² q6h×3 次起（按表 4.5.2.11 续救至 <0.1 μM）",
+        "巯嘌呤（6-MP）：25 mg/m²/d，口服，qn，D1–14",
+        "三联鞘注（IT）：D1",
+        "达沙替尼（Das）：HD-MTX 巩固期间一律暂停使用！"
+      ],
+      "startCriteria": [
+        "WBC≥1.8×10⁹/L、ANC≥0.3×10⁹/L 且 PLT>100×10⁹/L；ALT/AST≤5×ULN，TBIL≤34 μmol/L，DBIL≤24 μmol/L"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "PLT > 100×10⁹/L 准入与停 SMZco",
+          "detail": "T-ALL 要求 WBC≥1.8、ANC≥0.3 且 PLT>100（PLT 75–100 可做 MTX 但停 6-MP）；前 24h 起停 SMZco 4 天。"
+        },
+        {
+          "level": "danger",
+          "title": "HD-MTX 期间必须暂停达沙替尼",
+          "detail": "达沙替尼与 HD-MTX 同用显著增加排泄延迟及毒性风险，本阶段暂停 Das，巩固结束进入间期再恢复。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": null,
+      "chemoTemplates": [
+        {
+          "id": "t_nonetp_hdmtx4_mtx",
+          "drug": "甲氨蝶呤 (HD-MTX)",
+          "calcType": "bsa",
+          "unitDose": 5,
+          "unit": "g",
+          "perUnit": "5 g/m²",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静滴，24h",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "HDMTX",
+          "note": "目标稳态65 μM；水化3600 ml/m²/d；前24h起停SMZco 4天；期间停达沙替尼"
+        },
+        {
+          "id": "t_nonetp_hdmtx4_it",
+          "drug": "三联鞘注 (IT)",
+          "calcType": "it_age",
+          "unitDose": null,
+          "unit": "",
+          "perUnit": "按月龄表4.7.4",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "鞘内注射",
+          "scheduleMode": "days",
+          "days": [
+            1
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "IT",
+          "note": ""
+        },
+        {
+          "id": "t_nonetp_hdmtx4_cf",
+          "drug": "亚叶酸钙 (CF)",
+          "calcType": "bsa",
+          "unitDose": 15,
+          "unit": "mg",
+          "perUnit": "15 mg/m²/次",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "静推/静滴，42h起q6h×3次",
+          "scheduleMode": "days",
+          "days": [
+            3
+          ],
+          "startDay": null,
+          "endDay": null,
+          "dnrMgPerM2": null,
+          "drugTag": "OTHER",
+          "note": "按表4.5.2.11续救至<0.1μM"
+        },
+        {
+          "id": "t_nonetp_hdmtx4_6mp",
+          "drug": "巯嘌呤 (6-MP)",
+          "calcType": "bsa",
+          "unitDose": 25,
+          "unit": "mg",
+          "perUnit": "25 mg/m²/d",
+          "maxDose": null,
+          "blinaConfig": null,
+          "route": "口服，qn",
+          "scheduleMode": "range",
+          "days": null,
+          "startDay": 1,
+          "endDay": 14,
+          "dnrMgPerM2": null,
+          "drugTag": "6MP",
+          "note": ""
+        }
+      ],
+      "chemoTemplatesByVariant": null
+    },
+    {
+      "id": "t_nonetp_interim",
+      "name": "non-ETP 间期治疗（5×DNR±Das W1–15）",
+      "short": "non-ETP间期",
+      "lane": "non_etp",
+      "order": 8,
+      "durationDays": 105,
+      "placeholder": false,
+      "next": [
+        "t_nonetp_reind"
+      ],
+      "evaluations": [
+        {
+          "id": "t_ne_int_w1_it",
+          "name": "W1 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c1"
+        },
+        {
+          "id": "t_ne_int_w1_ecg",
+          "name": "W1 肝功+心超/心电图(DNR前)",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c1"
+        },
+        {
+          "id": "t_ne_int_w4_it",
+          "name": "W4 三联鞘注(IT)",
+          "dayOffset": 22,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c2"
+        },
+        {
+          "id": "t_ne_int_w4_ecg",
+          "name": "W4 肝功+心超/心电图(DNR前)",
+          "dayOffset": 22,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c2"
+        },
+        {
+          "id": "t_ne_int_w7_it",
+          "name": "W7 三联鞘注(IT)",
+          "dayOffset": 43,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c3"
+        },
+        {
+          "id": "t_ne_int_w7_ecg",
+          "name": "W7 肝功+心超/心电图(DNR前)",
+          "dayOffset": 43,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c3"
+        },
+        {
+          "id": "t_ne_int_w10_it",
+          "name": "W10 三联鞘注(IT)",
+          "dayOffset": 64,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c4"
+        },
+        {
+          "id": "t_ne_int_w10_ecg",
+          "name": "W10 肝功+心超/心电图(DNR前)",
+          "dayOffset": 64,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c4"
+        },
+        {
+          "id": "t_ne_int_w13_it",
+          "name": "W13 三联鞘注(IT)",
+          "dayOffset": 85,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c5"
+        },
+        {
+          "id": "t_ne_int_w13_ecg",
+          "name": "W13 肝功+心超/心电图(DNR前)",
+          "dayOffset": 85,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c5"
+        }
+      ],
+      "regimen": [
+        "重复 5 周期（W1–15，每周期 21 天）：",
+        "DEX 12 mg/m²/d D1–5 + VCR 1.5（Max 2 mg）D1 + DNR 25 D1 + PEG-ASP 2000 D3 + 6-MP 25 D1–21 + IT D1",
+        "D46 MRD < 0.01% 者全程联用达沙替尼（Das）80 mg/m²/d 口服 qd D1–21；D46 ≥ 0.01% 者不加 Das"
+      ],
+      "startCriteria": [
+        "每周查血常规；每周期 DNR 前查心超、心电图及肝功能"
+      ],
+      "precautions": [
+        {
+          "level": "warning",
+          "title": "D46 MRD<0.01% 联用 Das 与心脏监测",
+          "detail": "non-ETP 间期 5 周期均含 DNR，每周期前须复查心超+心电图。"
+        }
+      ],
+      "weekRange": [
+        1,
+        15
+      ],
+      "subCycles": [
+        {
+          "id": "c1",
+          "label": "第1周期(W1-3 · DNR)",
+          "weekStart": 1,
+          "weekEnd": 3,
+          "days": 21,
+          "drug": "DNR"
+        },
+        {
+          "id": "c2",
+          "label": "第2周期(W4-6 · DNR)",
+          "weekStart": 4,
+          "weekEnd": 6,
+          "days": 21,
+          "drug": "DNR"
+        },
+        {
+          "id": "c3",
+          "label": "第3周期(W7-9 · DNR)",
+          "weekStart": 7,
+          "weekEnd": 9,
+          "days": 21,
+          "drug": "DNR"
+        },
+        {
+          "id": "c4",
+          "label": "第4周期(W10-12 · DNR)",
+          "weekStart": 10,
+          "weekEnd": 12,
+          "days": 21,
+          "drug": "DNR"
+        },
+        {
+          "id": "c5",
+          "label": "第5周期(W13-15 · DNR)",
+          "weekStart": 13,
+          "weekEnd": 15,
+          "days": 21,
+          "drug": "DNR"
+        }
+      ],
+      "weeks": [
+        {
+          "week": 1,
+          "summary": "W1（DNR±Das 间期）"
+        },
+        {
+          "week": 2,
+          "summary": "W2（DNR±Das 间期）"
+        },
+        {
+          "week": 3,
+          "summary": "W3（DNR±Das 间期）"
+        },
+        {
+          "week": 4,
+          "summary": "W4（DNR±Das 间期）"
+        },
+        {
+          "week": 5,
+          "summary": "W5（DNR±Das 间期）"
+        },
+        {
+          "week": 6,
+          "summary": "W6（DNR±Das 间期）"
+        },
+        {
+          "week": 7,
+          "summary": "W7（DNR±Das 间期）"
+        },
+        {
+          "week": 8,
+          "summary": "W8（DNR±Das 间期）"
+        },
+        {
+          "week": 9,
+          "summary": "W9（DNR±Das 间期）"
+        },
+        {
+          "week": 10,
+          "summary": "W10（DNR±Das 间期）"
+        },
+        {
+          "week": 11,
+          "summary": "W11（DNR±Das 间期）"
+        },
+        {
+          "week": 12,
+          "summary": "W12（DNR±Das 间期）"
+        },
+        {
+          "week": 13,
+          "summary": "W13（DNR±Das 间期）"
+        },
+        {
+          "week": 14,
+          "summary": "W14（DNR±Das 间期）"
+        },
+        {
+          "week": 15,
+          "summary": "W15（DNR±Das 间期）"
+        }
+      ],
+      "cycleConfig": null,
+      "chemoTemplates": null,
+      "chemoTemplatesByVariant": {
+        "das": [
+          {
+            "id": "t_ne_id_dex",
+            "drug": "地塞米松 (DEX)",
+            "calcType": "bsa",
+            "unitDose": 12,
+            "unit": "mg",
+            "perUnit": "12 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 5,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_ne_id_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_ne_id_dnr",
+            "drug": "柔红霉素 (DNR)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": 25,
+            "drugTag": "DNR",
+            "note": ""
+          },
+          {
+            "id": "t_ne_id_asp",
+            "drug": "培门冬酶 (PEG-ASP)",
+            "calcType": "bsa",
+            "unitDose": 2000,
+            "unit": "U",
+            "perUnit": "2000 U/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "肌注，qd",
+            "scheduleMode": "days",
+            "days": [
+              3
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "PEGASP",
+            "note": ""
+          },
+          {
+            "id": "t_ne_id_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_ne_id_das",
+            "drug": "达沙替尼 (Das)",
+            "calcType": "bsa",
+            "unitDose": 80,
+            "unit": "mg",
+            "perUnit": "80 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qd",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_ne_id_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ],
+        "no_das": [
+          {
+            "id": "t_ne_in_dex",
+            "drug": "地塞米松 (DEX)",
+            "calcType": "bsa",
+            "unitDose": 12,
+            "unit": "mg",
+            "perUnit": "12 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 5,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_ne_in_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_ne_in_dnr",
+            "drug": "柔红霉素 (DNR)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": 25,
+            "drugTag": "DNR",
+            "note": ""
+          },
+          {
+            "id": "t_ne_in_asp",
+            "drug": "培门冬酶 (PEG-ASP)",
+            "calcType": "bsa",
+            "unitDose": 2000,
+            "unit": "U",
+            "perUnit": "2000 U/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "肌注，qd",
+            "scheduleMode": "days",
+            "days": [
+              3
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "PEGASP",
+            "note": ""
+          },
+          {
+            "id": "t_ne_in_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_ne_in_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "t_nonetp_reind",
+      "name": "non-ETP 再诱导（W16–18 · Ara-C 1g±Das/HHT）",
+      "short": "non-ETP再诱导",
+      "lane": "non_etp",
+      "order": 9,
+      "durationDays": 21,
+      "placeholder": false,
+      "next": [
+        "t_maint1"
+      ],
+      "evaluations": [
+        {
+          "id": "t_ne_reind_w16_it",
+          "name": "W16 三联鞘注(IT)",
+          "dayOffset": 1,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "w16"
+        },
+        {
+          "id": "t_ne_reind_w16_lft",
+          "name": "W16 肝功+心超/心电图(用HHT前必查)",
+          "dayOffset": 1,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "w16"
+        }
+      ],
+      "regimen": [
+        "阿糖胞苷（HD-Ara-C）：1 g/m²，静滴，q12h，D1–2（共 4 次；区别于 ETP 的 2 g/m²）",
+        "地塞米松（DEX）：8 mg/m²/d D1–7、D15–21；VCR 1.5（Max 2 mg）D1、8、15；PEG-ASP 2000 D3；IT D1",
+        "D46<0.01%（Das 分支）：加达沙替尼 80 mg/m²/d 口服 D8–21（W16 第1周停用防重度骨髓抑制）",
+        "D46≥0.01%（HHT 分支）：加高三尖杉酯碱（HHT）1 mg/m²/d 静滴 D1–7"
+      ],
+      "startCriteria": [
+        "WBC>2.0×10⁹/L、ANC>0.5×10⁹/L 且 PLT>100×10⁹/L；W16 停用 Das"
+      ],
+      "precautions": [
+        {
+          "level": "danger",
+          "title": "W16 停用达沙替尼与 HHT 心脏监测",
+          "detail": "Das 组 W16 停用、D8 起恢复；HHT 组 D1–7 给药前须查心超与心电图。"
+        }
+      ],
+      "weekRange": [
+        16,
+        18
+      ],
+      "subCycles": [
+        {
+          "id": "w16",
+          "label": "W16（Ara-C 1g+DEX+VCR+ASP+IT±HHT）",
+          "weekStart": 16,
+          "weekEnd": 16,
+          "days": 7
+        },
+        {
+          "id": "w17",
+          "label": "W17（VCR±Das）",
+          "weekStart": 17,
+          "weekEnd": 17,
+          "days": 7
+        },
+        {
+          "id": "w18",
+          "label": "W18（DEX+VCR±Das）",
+          "weekStart": 18,
+          "weekEnd": 18,
+          "days": 7
+        }
+      ],
+      "weeks": [
+        {
+          "week": 16,
+          "summary": "Ara-C 1g q12h D1–2 + DEX D1–7 + VCR D1 + ASP D3 + IT D1（HHT分支加HHT D1–7；Das分支W16停用）"
+        },
+        {
+          "week": 17,
+          "summary": "VCR D8（Das分支 D8–14 恢复 Das）"
+        },
+        {
+          "week": 18,
+          "summary": "DEX D15–21 + VCR D15（Das分支 D15–21 续用 Das）"
+        }
+      ],
+      "cycleConfig": null,
+      "chemoTemplates": null,
+      "chemoTemplatesByVariant": {
+        "das": [
+          {
+            "id": "t_ne_rd_arac",
+            "drug": "阿糖胞苷 (HD-Ara-C)",
+            "calcType": "bsa",
+            "unitDose": 1,
+            "unit": "g",
+            "perUnit": "1 g/m²/次",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，q12h (每日2次)",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              2
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": "non-ETP 为 1 g/m² q12h×4"
+          },
+          {
+            "id": "t_ne_rd_dex1",
+            "drug": "地塞米松 (DEX·W16)",
+            "calcType": "bsa",
+            "unitDose": 8,
+            "unit": "mg",
+            "perUnit": "8 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 7,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rd_dex2",
+            "drug": "地塞米松 (DEX·W18)",
+            "calcType": "bsa",
+            "unitDose": 8,
+            "unit": "mg",
+            "perUnit": "8 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 15,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rd_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8,
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rd_asp",
+            "drug": "培门冬酶 (PEG-ASP)",
+            "calcType": "bsa",
+            "unitDose": 2000,
+            "unit": "U",
+            "perUnit": "2000 U/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "肌注，qd",
+            "scheduleMode": "days",
+            "days": [
+              3
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "PEGASP",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rd_das",
+            "drug": "达沙替尼 (Das·D8起)",
+            "calcType": "bsa",
+            "unitDose": 80,
+            "unit": "mg",
+            "perUnit": "80 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qd",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 8,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": "W16停用防重度骨髓抑制，D8起恢复"
+          },
+          {
+            "id": "t_ne_rd_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ],
+        "hht": [
+          {
+            "id": "t_ne_rh_arac",
+            "drug": "阿糖胞苷 (HD-Ara-C)",
+            "calcType": "bsa",
+            "unitDose": 1,
+            "unit": "g",
+            "perUnit": "1 g/m²/次",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，q12h (每日2次)",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              2
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": "non-ETP 为 1 g/m² q12h×4"
+          },
+          {
+            "id": "t_ne_rh_hht",
+            "drug": "高三尖杉酯碱 (HHT)",
+            "calcType": "bsa",
+            "unitDose": 1,
+            "unit": "mg",
+            "perUnit": "1 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，>1h qd",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 7,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": "D46≥0.01%分支；监测心电图/血压"
+          },
+          {
+            "id": "t_ne_rh_dex1",
+            "drug": "地塞米松 (DEX·W16)",
+            "calcType": "bsa",
+            "unitDose": 8,
+            "unit": "mg",
+            "perUnit": "8 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 7,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rh_dex2",
+            "drug": "地塞米松 (DEX·W18)",
+            "calcType": "bsa",
+            "unitDose": 8,
+            "unit": "mg",
+            "perUnit": "8 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 15,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rh_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8,
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rh_asp",
+            "drug": "培门冬酶 (PEG-ASP)",
+            "calcType": "bsa",
+            "unitDose": 2000,
+            "unit": "U",
+            "perUnit": "2000 U/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "肌注，qd",
+            "scheduleMode": "days",
+            "days": [
+              3
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "PEGASP",
+            "note": ""
+          },
+          {
+            "id": "t_ne_rh_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              1
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "t_maint1",
+      "name": "T-ALL 维持治疗 1（5周期×4周）",
+      "short": "维持1(5周期)",
+      "lane": "main",
+      "order": 10,
+      "durationDays": 140,
+      "placeholder": false,
+      "next": [
+        "t_maint2"
+      ],
+      "evaluations": [
+        {
+          "id": "t_m1_c1_it",
+          "name": "第1周期 D15 三联鞘注(IT)",
+          "dayOffset": 15,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c1"
+        },
+        {
+          "id": "t_m1_c2_it",
+          "name": "第2周期 D15 三联鞘注(IT)",
+          "dayOffset": 43,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c2"
+        },
+        {
+          "id": "t_m1_c3_it",
+          "name": "第3周期 D15 三联鞘注(IT)",
+          "dayOffset": 71,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c3"
+        },
+        {
+          "id": "t_m1_c4_it",
+          "name": "第4周期 D15 三联鞘注(IT)",
+          "dayOffset": 99,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c4"
+        },
+        {
+          "id": "t_m1_c5_it",
+          "name": "第5周期 D15 三联鞘注(IT)",
+          "dayOffset": 127,
+          "type": "LP",
+          "placeholder": false,
+          "subCycleId": "c5"
+        }
+      ],
+      "regimen": [
+        "重复 5 周期 × 28 天 = 20 周（140 天）：",
+        "W1–2（D1–14）：6-MP 50 mg/m²/d 口服 qn + MTX 25 mg/m² 口服 D1、8",
+        "W3（D15）：CTX 300 mg/m² 静滴 + Ara-C 300 mg/m² 静滴 + VCR 1.5（Max 2 mg）静注 + IT；D15–21 DEX 8 mg/m²/d bid",
+        "W4（D22–28）：休疗 1 周；non-ETP D46<0.01% 者持续联用达沙替尼 80 mg/m²/d"
+      ],
+      "startCriteria": [
+        "目标 WBC 2.0–3.0×10⁹/L，PLT≥50×10⁹/L；定期复查血常规与肝功"
+      ],
+      "precautions": [
+        {
+          "level": "info",
+          "title": "non-ETP D46<0.01% 维持期持续联用 Das",
+          "detail": "ETP 及 non-ETP HHT 分支不含达沙替尼。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": {
+        "totalCycles": 5,
+        "cycleDays": 28,
+        "lastCycleDays": 28,
+        "label": "周期"
+      },
+      "chemoTemplates": null,
+      "chemoTemplatesByVariant": {
+        "no_das": [
+          {
+            "id": "t_m1n_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 50,
+            "unit": "mg",
+            "perUnit": "50 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 14,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_m1n_mtx",
+            "drug": "甲氨蝶呤 (MTX)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qw",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1n_ctx",
+            "drug": "环磷酰胺 (CTX)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1n_arac",
+            "drug": "阿糖胞苷 (Ara-C)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1n_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_m1n_dex",
+            "drug": "地塞米松 (DEX)",
+            "calcType": "bsa",
+            "unitDose": 8,
+            "unit": "mg",
+            "perUnit": "8 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 15,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1n_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ],
+        "das": [
+          {
+            "id": "t_m1d_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 50,
+            "unit": "mg",
+            "perUnit": "50 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 14,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_m1d_mtx",
+            "drug": "甲氨蝶呤 (MTX)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qw",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1d_ctx",
+            "drug": "环磷酰胺 (CTX)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1d_arac",
+            "drug": "阿糖胞苷 (Ara-C)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1d_vcr",
+            "drug": "长春新碱 (VCR)",
+            "calcType": "bsa_cap",
+            "unitDose": 1.5,
+            "unit": "mg",
+            "perUnit": "1.5 mg/m² (Max 2 mg)",
+            "maxDose": 2,
+            "blinaConfig": null,
+            "route": "静注，qd",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "VCR",
+            "note": ""
+          },
+          {
+            "id": "t_m1d_dex",
+            "drug": "地塞米松 (DEX)",
+            "calcType": "bsa",
+            "unitDose": 8,
+            "unit": "mg",
+            "perUnit": "8 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服/静滴，bid",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 15,
+            "endDay": 21,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1d_das",
+            "drug": "达沙替尼 (Das)",
+            "calcType": "bsa",
+            "unitDose": 80,
+            "unit": "mg",
+            "perUnit": "80 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qd",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 28,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m1d_it",
+            "drug": "三联鞘注 (IT)",
+            "calcType": "it_age",
+            "unitDose": null,
+            "unit": "",
+            "perUnit": "按月龄表4.7.4",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "鞘内注射",
+            "scheduleMode": "days",
+            "days": [
+              15
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "IT",
+            "note": ""
+          }
+        ]
+      }
+    },
+    {
+      "id": "t_maint2",
+      "name": "T-ALL 维持治疗 2（5×8周+4×7周）",
+      "short": "维持2(9周期)",
+      "lane": "main",
+      "order": 11,
+      "durationDays": 476,
+      "placeholder": false,
+      "next": [],
+      "evaluations": [
+        {
+          "id": "t_m2_c2_lft",
+          "name": "第2周期肝功能复查",
+          "dayOffset": 57,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c2"
+        },
+        {
+          "id": "t_m2_c4_lft",
+          "name": "第4周期肝功能复查",
+          "dayOffset": 169,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c4"
+        },
+        {
+          "id": "t_m2_c6_lft",
+          "name": "第6周期肝功能复查（转纯口服7周周期）",
+          "dayOffset": 281,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c6"
+        },
+        {
+          "id": "t_m2_c8_lft",
+          "name": "第8周期肝功能复查",
+          "dayOffset": 379,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c8"
+        },
+        {
+          "id": "t_m2_end_eval",
+          "name": "第9周期结疗评估（停药后续服SMZco 2月）",
+          "dayOffset": 476,
+          "type": "OTHER",
+          "placeholder": false,
+          "subCycleId": "c9"
+        }
+      ],
+      "regimen": [
+        "共 9 周期 = 68 周（476 天），分两段：",
+        "第 1–5 周期（各 8 周 = 56 天，共 40 周）：W1–6 口服 6-MP 50 D1–42 + MTX 25 qw（D1/8/15/22/29/36），W7 D43 静滴 CTX 300 + Ara-C 300，W8 休疗 1 周",
+        "第 6–9 周期（各 7 周 = 49 天，共 28 周）：W1–6 口服 6-MP 50 D1–42 + MTX 25 qw，W7 休疗 1 周（纯口服，无静滴 CTX/Ara-C）",
+        "non-ETP D46<0.01% 者持续联用达沙替尼 80 mg/m²/d"
+      ],
+      "startCriteria": [
+        "目标 WBC 2.0–3.0×10⁹/L，PLT≥50×10⁹/L；每 1–2 个月复查肝功能"
+      ],
+      "precautions": [
+        {
+          "level": "info",
+          "title": "第 6–9 周期改为 7 周纯口服",
+          "detail": "结疗后继续口服 SMZco 预防 PCP 满 2 个月。"
+        }
+      ],
+      "weekRange": null,
+      "subCycles": null,
+      "weeks": null,
+      "cycleConfig": {
+        "totalCycles": 9,
+        "cycleSchedule": [
+          56,
+          56,
+          56,
+          56,
+          56,
+          49,
+          49,
+          49,
+          49
+        ],
+        "cycleDays": 56,
+        "lastCycleDays": 49,
+        "label": "周期",
+        "splitNote": "第1–5周期各8周（含D43 CTX+Ara-C），第6–9周期各7周（纯口服无静滴）"
+      },
+      "chemoTemplates": null,
+      "chemoTemplatesByVariant": {
+        "c1_5": [
+          {
+            "id": "t_m2a_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 50,
+            "unit": "mg",
+            "perUnit": "50 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 42,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_m2a_mtx",
+            "drug": "甲氨蝶呤 (MTX)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qw",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8,
+              15,
+              22,
+              29,
+              36
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m2a_ctx",
+            "drug": "环磷酰胺 (CTX)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              43
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m2a_arac",
+            "drug": "阿糖胞苷 (Ara-C)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              43
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          }
+        ],
+        "c1_5_das": [
+          {
+            "id": "t_m2ad_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 50,
+            "unit": "mg",
+            "perUnit": "50 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 42,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_m2ad_mtx",
+            "drug": "甲氨蝶呤 (MTX)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qw",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8,
+              15,
+              22,
+              29,
+              36
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m2ad_ctx",
+            "drug": "环磷酰胺 (CTX)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              43
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m2ad_arac",
+            "drug": "阿糖胞苷 (Ara-C)",
+            "calcType": "bsa",
+            "unitDose": 300,
+            "unit": "mg",
+            "perUnit": "300 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "静滴，qd",
+            "scheduleMode": "days",
+            "days": [
+              43
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m2ad_das",
+            "drug": "达沙替尼 (Das)",
+            "calcType": "bsa",
+            "unitDose": 80,
+            "unit": "mg",
+            "perUnit": "80 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qd",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 56,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          }
+        ],
+        "c6_9": [
+          {
+            "id": "t_m2b_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 50,
+            "unit": "mg",
+            "perUnit": "50 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 42,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_m2b_mtx",
+            "drug": "甲氨蝶呤 (MTX)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qw",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8,
+              15,
+              22,
+              29,
+              36
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          }
+        ],
+        "c6_9_das": [
+          {
+            "id": "t_m2bd_6mp",
+            "drug": "巯嘌呤 (6-MP)",
+            "calcType": "bsa",
+            "unitDose": 50,
+            "unit": "mg",
+            "perUnit": "50 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qn",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 42,
+            "dnrMgPerM2": null,
+            "drugTag": "6MP",
+            "note": ""
+          },
+          {
+            "id": "t_m2bd_mtx",
+            "drug": "甲氨蝶呤 (MTX)",
+            "calcType": "bsa",
+            "unitDose": 25,
+            "unit": "mg",
+            "perUnit": "25 mg/m²",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qw",
+            "scheduleMode": "days",
+            "days": [
+              1,
+              8,
+              15,
+              22,
+              29,
+              36
+            ],
+            "startDay": null,
+            "endDay": null,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          },
+          {
+            "id": "t_m2bd_das",
+            "drug": "达沙替尼 (Das)",
+            "calcType": "bsa",
+            "unitDose": 80,
+            "unit": "mg",
+            "perUnit": "80 mg/m²/d",
+            "maxDose": null,
+            "blinaConfig": null,
+            "route": "口服，qd",
+            "scheduleMode": "range",
+            "days": null,
+            "startDay": 1,
+            "endDay": 49,
+            "dnrMgPerM2": null,
+            "drugTag": "OTHER",
+            "note": ""
+          }
+        ]
+      }
+    }
+  ],
+  "globalPrecautions": [
+    {
+      "id": "gp_smz",
+      "category": "感染预防",
+      "level": "danger",
+      "title": "SMZco 预防卡氏肺囊虫肺炎（PCP）",
+      "detail": "化疗全程直至停止化疗后 2 个月内，SMZco 25 mg/kg/d（按 SMZ 计）分 2 次口服，每周连续 3 天。HD-MTX 开始前 24 小时起的 4 天内必须停用。"
+    },
+    {
+      "id": "gp_fn",
+      "category": "感染与粒缺",
+      "level": "danger",
+      "title": "粒缺伴发热 / 黏膜炎暂停化疗与预防用药",
+      "detail": "粒缺伴 1-2 级非感染性发热或黏膜炎暂停所有骨髓抑制化疗直至体温/CRP 正常、黏膜炎消退且血培养阴性；粒缺伴发热或 3 级黏膜炎暂停所有化疗直至消退。WBC<1.0×10⁹/L 且 ANC<0.3×10⁹/L 可考虑左氧氟沙星及预防性抗真菌治疗。"
+    },
+    {
+      "id": "gp_liver",
+      "category": "肝脏毒性",
+      "level": "warning",
+      "title": "转氨酶与胆红素处理原则",
+      "detail": "仅 HD-MTX 前 ALT 或 AST >5×ULN 需延迟化疗；其他化疗除非 ALT≥10×ULN 否则不调整计划，不建议常规使用无循证“保肝药”。DBIL≥24 μmol/L 先延迟 1 周再按表9.3.2.2 调量；TBIL≥34 μmol/L 调整 DNR/VCR，PEG-ASP（尤其伴黏膜炎）停药，HD-MTX 停药或减量。"
+    },
+    {
+      "id": "gp_cardiac",
+      "category": "心脏毒性",
+      "level": "warning",
+      "title": "蒽环类（DNR）心功能监测",
+      "detail": "出现心功能不全或心律不齐查心电图+心超；EF<55% 或 FS<28%（除非证明仅与细菌感染有关）暂停蒽环类至恢复（EF≥55% 且 FS≥28%）。DNR 前心电图明显异常但无心功能不全可加右丙亚胺，不建议使用其他无循证“心脏保护剂”。"
+    },
+    {
+      "id": "gp_asp",
+      "category": "门冬酰胺酶",
+      "level": "danger",
+      "title": "PEG-ASP 过敏替换与胰腺炎处置",
+      "detail": "发生过敏按有效活性时间替换制剂（表9.3.6：PEG-ASP 2000 U 间隔3周 ↔ L-ASP 10000 U 3天/20000 U 1周 ↔ Erwinia ASP 10000 U 2天/20000 U 4天，优先无交叉反应的欧文氏菌制剂）。疑似胰腺炎必查淀粉酶/脂肪酶+超声/CT，可予奥曲肽 2.5-4 μg/kg；轻中度恢复后复用减至 1000 U/m² q2w 并住院观察 2 周；重度/出血坏死性胰腺炎永久停用。"
+    },
+    {
+      "id": "gp_vcr_arac",
+      "category": "神经与肾肺毒性",
+      "level": "warning",
+      "title": "VCR 极量与三唑类 / HD-Ara-C 肾肺毒性",
+      "detail": "VCR 单次最大剂量 2 mg，合用三唑类抗真菌药减量 50%；严重神经毒性可减量或改长春地辛。HD-Ara-C 遇肾损（Cr>176 μmol/L 或 >2×ULN）水化查 CCR，CCR<60 ml/min/1.73m² 间隔延至 q24h；出现呼吸困难 SpO₂<92% 伴双肺浸润排除感染/心衰后按 Ara-C 相关 ARDS 予甲泼尼龙。"
+    },
+    {
+      "id": "gp_b19_ig",
+      "category": "血液与免疫支持",
+      "level": "info",
+      "title": "微小病毒 B19 排查与 IVIG 支持",
+      "detail": "全血细胞减少 >3 周或因骨髓抑制推迟化疗 >2 周应查微小病毒 B19（确诊予 IVIG 500 mg/kg × 3-5 天）。维持期反复感染且 IgG<400 mg/dL 可每 1-2 个月予 IVIG 200-300 mg/kg。"
+    },
+    {
+      "id": "gp_tki_testis",
+      "category": "特殊情况",
+      "level": "info",
+      "title": "Ph-like 达沙替尼与睾丸白血病",
+      "detail": "ABL 家族融合基因（如 PDGFRB）可加达沙替尼 80 mg/m² qd（诱导血象异常不停；当次 HD-MTX 20h>78 μM 或 44h>1 μM 暂停至清除；前次 20h>78 μM 者下次 HD-MTX 当天起暂停，前次 44h>1 μM 者下次 HD-MTX 第 2 天起暂停至清除）。睾丸肿大超声确认，CAT 与 HD-MTX 后复查，仍浸润者行活检并联系 PI。"
+    }
+  ],
+  "referenceTables": [
+    {
+      "id": "tbl_ven_tall",
+      "title": "表 4.3.1.2.3 T-ALL（ETP/near-ETP）维奈克拉（VEN）体重年龄 5 档剂量表",
+      "headers": [
+        "年龄 / 体重分档",
+        "诱导第 5 天（半量爬坡）",
+        "诱导第 6–18 天 / 间期第 1–7 天（全量）"
+      ],
+      "rows": [
+        [
+          "1 – <2 岁",
+          "75 mg/d",
+          "150 mg/d"
+        ],
+        [
+          "≥2 岁，10 – <20 kg",
+          "100 mg/d",
+          "200 mg/d"
+        ],
+        [
+          "≥2 岁，20 – <30 kg",
+          "125 mg/d",
+          "250 mg/d"
+        ],
+        [
+          "≥2 岁，30 – <45 kg",
+          "150 mg/d",
+          "300 mg/d"
+        ],
+        [
+          "≥2 岁，≥45 kg",
+          "200 mg/d",
+          "400 mg/d"
+        ]
+      ],
+      "footnote": "VEN 与食物同服；诱导期 D5 半量爬坡监测肿瘤溶解（TLS），间期 c2/c4 直接全量连服 7 天无爬坡；WBC<1.0 或发热感染随时停用；避免合用 CYP3A4 强效抑制剂（三唑类）。"
+    },
+    {
+      "id": "tbl_it",
+      "title": "表 4.7.4 T-ALL 三联鞘内注射剂量表（按月龄分档）",
+      "headers": [
+        "年龄（月龄）",
+        "MTX",
+        "Ara-C",
+        "DEX",
+        "生理盐水(NS)"
+      ],
+      "rows": [
+        [
+          "<12月",
+          "6 mg",
+          "15 mg",
+          "2.5 mg",
+          "6 ml"
+        ],
+        [
+          "12-36月",
+          "9 mg",
+          "25 mg",
+          "2.5 mg",
+          "6 ml"
+        ],
+        [
+          "≥36月",
+          "12.5 mg",
+          "35 mg",
+          "5 mg",
+          "10 ml"
+        ]
+      ],
+      "note": "CNS2（CSF WBC<5/μL见幼淋）、CNS3（CSF WBC≥5/μL见幼淋或颅神经瘫/影像浸润）或损伤性首次腰穿（肉眼血性或RBC≥10/μL）于诱导期加做 D9、D16 鞘注直至转阴。"
+    },
+    {
+      "id": "tbl_ccr_mtx",
+      "title": "表 4.5.2.9 T-ALL 根据校正 CCR 调整 HD-MTX（5 g/m²）起始剂量",
+      "headers": [
+        "校正CCR (ml/min/1.73m²)",
+        "HD-MTX 剂量 (%)"
+      ],
+      "rows": [
+        [
+          "70-85",
+          "80%"
+        ],
+        [
+          "55-70",
+          "70%"
+        ],
+        [
+          "40-55",
+          "50%"
+        ],
+        [
+          "20-40",
+          "40%"
+        ]
+      ],
+      "note": "校正公式：Y = CCR实际报告值 × 1.73 / 实际体表面积(m²)。首次HD-MTX前查CCR/肾图；I/HR目标浓度（表6.1.1）：5 g/m² 稳态(12-24h) 65 μM、44-48h <1 μM、68h后 <0.1 μM或低于DL。"
+    },
+    {
+      "id": "tbl_mtx_cf",
+      "title": "表 4.5.2.11 T-ALL HD-MTX 亚叶酸钙（CF）解救方案",
+      "headers": [
+        "[MTX] μM (68-72h)",
+        "CF 单次剂量 (mg/m²)",
+        "水化速度"
+      ],
+      "rows": [
+        [
+          "≥DL 且 ≤0.4",
+          "15（LR起始用10）",
+          "常规水化"
+        ],
+        [
+          "0.4 < [MTX] ≤ 0.5",
+          "30",
+          "150 ml/m²/h"
+        ],
+        [
+          "0.5 < [MTX] ≤ 0.6",
+          "45",
+          "150 ml/m²/h"
+        ],
+        [
+          "0.6 < [MTX] ≤ 0.8",
+          "60",
+          "175 ml/m²/h"
+        ],
+        [
+          "0.8 < [MTX] ≤ 1.0",
+          "75",
+          "175 ml/m²/h"
+        ],
+        [
+          "1.0 < [MTX] ≤ 1.5",
+          "90",
+          "200 ml/m²/h"
+        ],
+        [
+          "1.5 < [MTX] ≤ 2.0",
+          "100",
+          "200 ml/m²/h"
+        ],
+        [
+          "2.0 < [MTX] ≤ 3.0",
+          "120",
+          "200 ml/m²/h"
+        ],
+        [
+          "3.0 < [MTX] ≤ 4.0",
+          "140",
+          "200 ml/m²/h"
+        ],
+        [
+          "4.0 < [MTX] ≤ 5.0",
+          "160",
+          "200 ml/m²/h"
+        ],
+        [
+          ">5.0",
+          "200 + CRRT + PE",
+          "—（配合 CRRT+PE 按液体平衡调整）"
+        ]
+      ],
+      "note": "常规 42h 起 15 mg/m² q6h×3 次；每 24h 复查至 [MTX]<0.1 μM 或低于检测低限(DL)停解救。水化≥175 ml/m²/h 推荐加乙酰唑胺利尿（不建议速尿）。既往明显黏膜炎/回盲部炎症需 5 剂解救；36h 前明显毒性提前至 36h 解救。"
+    },
+    {
+      "id": "tbl_ven_vcr_cyp3a",
+      "title": "表 5.3.2 维奈克拉与长春新碱 CYP3A/P-gp 伴随用药调量",
+      "headers": [
+        "伴随用药类型",
+        "VEN 起始和爬坡期",
+        "VEN 稳定每日剂量",
+        "VCR 调整（9.3.3.2）"
+      ],
+      "rows": [
+        [
+          "泊沙康唑（强效CYP3A抑制剂）",
+          "D1: 5 → D2: 10 → D3: 30 → D4: 40 mg/m²",
+          "40 mg/m²",
+          "减量 50%"
+        ],
+        [
+          "其他强效CYP3A抑制剂（如伏立康唑等）",
+          "D1: 5 → D2: 10 → D3: 30 → D4: 60 mg/m²",
+          "60 mg/m²",
+          "合用三唑类减量 50%"
+        ],
+        [
+          "中效CYP3A抑制剂",
+          "剂量降低至少 50%",
+          "剂量降低至少 50%",
+          "合用三唑类减量 50%"
+        ],
+        [
+          "P-gp 抑制剂（如华法林）",
+          "剂量降低至少 50%",
+          "剂量降低至少 50%",
+          "常规监测（Max 2 mg）"
+        ]
+      ],
+      "note": "与强/中效 CYP3A 抑制剂（如三唑类抗真菌药）联用须与临床药师协商；VCR 单次最大剂量不超过 2 mg。"
+    },
+    {
+      "id": "tbl_bilirubin",
+      "title": "表 9.3.2.2 胆红素升高时的化疗药调整（μmol/L）",
+      "headers": [
+        "直接胆红素 (DBIL)",
+        "化疗药物剂量调整"
+      ],
+      "rows": [
+        [
+          "24 ~ <51 μmol/L",
+          "减量 50%"
+        ],
+        [
+          "51 ~ <85 μmol/L",
+          "减量 75%"
+        ],
+        [
+          "≥85 μmol/L",
+          "停药"
+        ]
+      ],
+      "note": "排除白血病浸润所致后执行：疗程前 DBIL≥24 μmol/L 先延迟 1 周，仍未降则按上表调量，恢复至 <24 μmol/L 恢复全量。TBIL≥34 μmol/L 时调整 DNR/VCR，PEG-ASP（尤其伴黏膜炎）停药，HD-MTX 停药或减量（伴黏膜炎停药）。"
+    }
+  ],
+  "complicationTemplates": [
+    {
+      "id": "FN",
+      "label": "化疗后粒缺伴发热 (FN)",
+      "suggestedTests": [
+        "最高体温",
+        "ANC",
+        "CRP",
+        "PCT",
+        "血培养"
+      ],
+      "suggestedDrugs": [
+        "美罗培南",
+        "头孢吡肟",
+        "万古霉素",
+        "伏立康唑(三唑)",
+        "卡泊芬净",
+        "G-CSF"
+      ]
+    },
+    {
+      "id": "pneumonia",
+      "label": "肺部感染 / 肺炎",
+      "suggestedTests": [
+        "胸部CT",
+        "血氧饱和度(SpO2)",
+        "G/GM试验",
+        "痰/肺泡灌洗液培养",
+        "CRP/PCT"
+      ],
+      "suggestedDrugs": [
+        "美罗培南",
+        "泊沙康唑(三唑)",
+        "伏立康唑(三唑)",
+        "卡泊芬净",
+        "阿奇霉素",
+        "复方新诺明(SMZco)"
+      ]
+    },
+    {
+      "id": "sepsis",
+      "label": "血流感染 / 脓毒症",
+      "suggestedTests": [
+        "外周+导管血培养",
+        "PCT",
+        "乳酸",
+        "凝血/D-二聚体",
+        "血压/尿量"
+      ],
+      "suggestedDrugs": [
+        "美罗培南",
+        "万古霉素",
+        "替考拉宁",
+        "阿米卡星",
+        "头孢他啶阿维巴坦"
+      ]
+    },
+    {
+      "id": "mucositis",
+      "label": "口腔 / 消化道黏膜炎",
+      "suggestedTests": [
+        "WHO黏膜炎分级",
+        "口腔/肛周体查",
+        "WBC/ANC",
+        "疼痛评分",
+        "腹部超声"
+      ],
+      "suggestedDrugs": [
+        "碳酸氢钠漱口",
+        "重组人表皮生长因子",
+        "亚叶酸钙漱口/加强解救",
+        "蒙脱石散",
+        "静脉营养支持"
+      ]
+    },
+    {
+      "id": "pancreatitis",
+      "label": "门冬酰胺酶相关胰腺炎",
+      "suggestedTests": [
+        "血淀粉酶",
+        "脂肪酶",
+        "腹部超声/CT",
+        "甘油三酯",
+        "血糖/血钙"
+      ],
+      "suggestedDrugs": [
+        "奥曲肽(2.5-4μg/kg)",
+        "禁食胃肠减压",
+        "奥美拉唑",
+        "静脉补液镇痛"
+      ]
+    },
+    {
+      "id": "crs_icans",
+      "label": "贝林妥欧 CRS / ICANS",
+      "suggestedTests": [
+        "最高体温",
+        "血压/SpO2",
+        "CAPD评分",
+        "IL-6/铁蛋白",
+        "CRP"
+      ],
+      "suggestedDrugs": [
+        "对乙酰氨基酚(禁NSAIDs)",
+        "地塞米松(DEX 5mg/m²/d bid)",
+        "托珠单抗",
+        "左乙拉西坦"
+      ]
+    },
+    {
+      "id": "mtx_delay",
+      "label": "HD-MTX 排泄延迟 / 肾损",
+      "suggestedTests": [
+        "20h MTX浓度",
+        "44h MTX浓度",
+        "68h MTX浓度",
+        "血肌酐(Cr)",
+        "尿pH/出入量"
+      ],
+      "suggestedDrugs": [
+        "亚叶酸钙(按表5.4.4.2加量)",
+        "乙酰唑胺(利尿)",
+        "加强水化碱化(200ml/m²/h)",
+        "CRRT/血浆置换"
+      ]
+    },
+    {
+      "id": "hepatotox",
+      "label": "肝功能异常 / 高胆红素",
+      "suggestedTests": [
+        "ALT",
+        "AST",
+        "总胆红素(TBIL)",
+        "直接胆红素(DBIL)",
+        "白蛋白/凝血"
+      ],
+      "suggestedDrugs": [
+        "熊去氧胆酸",
+        "腺苷蛋氨酸",
+        "延迟/按表9.3.2.2减量化疗"
+      ]
+    },
+    {
+      "id": "neurotox",
+      "label": "VCR / Ara-C 神经毒性",
+      "suggestedTests": [
+        "肌力/腱反射",
+        "步态/足下垂评估",
+        "便秘/腹胀评估",
+        "头颅MRI/脑脊液"
+      ],
+      "suggestedDrugs": [
+        "乳果糖/开塞露",
+        "维生素B族/甲钴胺",
+        "VCR减量或换长春地辛",
+        "甲泼尼龙(Ara-C ARDS)"
+      ]
+    },
+    {
+      "id": "other",
+      "label": "其他并发症",
+      "suggestedTests": [
+        "血常规",
+        "凝血/纤维蛋白原",
+        "心电图/心超(EF/FS)",
+        "微小病毒B19",
+        "免疫球蛋白IgG"
+      ],
+      "suggestedDrugs": [
+        "冷沉淀/血小板输注",
+        "丙种球蛋白(IVIG)",
+        "右丙亚胺",
+        "对症支持治疗"
+      ]
+    }
+  ],
+  "formOptions": {
+    "immunophenotype": [
+      "ETP-ALL",
+      "near-ETP-ALL",
+      "皮质型 T-ALL (Cortical)",
+      "成熟型 T-ALL",
+      "早前体 T-ALL (Pro/Pre-T)"
+    ],
+    "riskGroup": [
+      {
+        "value": "HR",
+        "label": "高危 (HR)"
+      },
+      {
+        "value": "IR",
+        "label": "中危 (IR)"
+      }
+    ],
+    "cnsStatus": [
+      "CNS1",
+      "CNS2",
+      "CNS3",
+      "TLP+ (损伤伴幼稚)",
+      "TLP- (损伤阴性)"
+    ],
+    "fusionGenes": [
+      "阴性",
+      "NOTCH1突变",
+      "FBXW7突变",
+      "STIL-TAL1",
+      "TLX1/TLX3重排",
+      "HOXA重排",
+      "NUP214-ABL1",
+      "KMT2A重排",
+      "SPI1重排"
+    ],
+    "karyotype": [
+      "正常核型",
+      "复杂核型",
+      "del(6q)",
+      "del(9p)",
+      "t(10;14)",
+      "t(11;14)",
+      "11q23重排"
+    ]
+  }
+}

@@ -1,5 +1,4 @@
-// 「患者」查房与随访列表页（满足 v3.0 验收标准 N1、N2、N3；局部更新列表防打断 iOS 中文输入法 IME）
-// 分段：在院（按床号升序查房一览卡）/ 出院 / 已结疗 + 轻量缩写/住院号/床号过滤框
+// 「患者」查房与随访列表页（v5.0：支持顶部「全部 / 中高危B / 低危B / T-ALL」跨方案过滤、方案徽章、低危升级提示标识、出院回院紧迫度排序与中文输入法无抖动搜索）
 import { checkLabAbnormal, COMPLICATION_STATUS_META } from '../constants.js';
 import { diffDays, todayStr, getOutpatientUrgency, sortOutpatientsByUrgency } from '../derive.js';
 import { esc } from '../ui.js';
@@ -13,6 +12,10 @@ function renderLabPillHTML(label, key, val) {
     ? 'is-critical'
     : (chk.level === 'warn' ? 'is-warn' : '');
   return `<span class="ward-lab-pill ${cls}">${esc(label)} <strong>${esc(val)}${esc(chk.arrow)}</strong></span>`;
+}
+
+function renderProtoBadgeHTML(dp) {
+  return `<span class="proto-tag-pill" style="border-color:${esc(dp.protocolAccentColor)};color:${esc(dp.protocolAccentColor)}">${esc(dp.protocolTabLabel)}</span>`;
 }
 
 function renderInpatientWardCardHTML(dp, today) {
@@ -29,6 +32,7 @@ function renderInpatientWardCardHTML(dp, today) {
         ${renderLabPillHTML('ANC', 'anc', lab.anc)}
         ${renderLabPillHTML('PLT', 'plt', lab.plt)}
         ${renderLabPillHTML('Hb', 'hb', lab.hb)}
+        ${lab.crp != null ? renderLabPillHTML('CRP', 'crp', lab.crp) : ''}
         <span style="font-size:11px;color:var(--text-tertiary);margin-left:auto" class="nowrap-date">${esc(lab.date.slice(5))}</span>
       </div>
     `
@@ -43,7 +47,10 @@ function renderInpatientWardCardHTML(dp, today) {
       }).join('')
     : `<span class="badge badge-archived" style="opacity:0.85">平稳 · 无活动并发症</span>`;
 
-  // 今日/超期待办 + 今日到期的方案评估节点
+  const lrUpgradeChip = dp.lrUpgradeAlert
+    ? `<span class="badge badge-placeholder" style="background:var(--amber-soft);color:var(--amber)">⚠️ ${esc(dp.lrUpgradeAlert.timepoint)} MRD达转方案阈值</span>`
+    : '';
+
   const dueItems = [];
   for (const td of dp.dueOrOverdueTodos || []) {
     const d = diffDays(today, td.date);
@@ -82,6 +89,7 @@ function renderInpatientWardCardHTML(dp, today) {
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
           <span class="ward-bed-pill">${esc(bed)}床</span>
           <span class="ward-initials">${esc(p.initials)}</span>
+          ${renderProtoBadgeHTML(dp)}
           <span class="badge badge-outpatient">${esc(dp.branchLabel)}</span>
           ${p.diagnosis?.riskGroup ? `<span class="badge ${p.diagnosis.riskGroup === 'HR' ? 'badge-overdue' : 'badge-inpatient'}">${esc(p.diagnosis.riskGroup)}</span>` : ''}
         </div>
@@ -95,6 +103,7 @@ function renderInpatientWardCardHTML(dp, today) {
       ${labHTML}
 
       <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">
+        ${lrUpgradeChip}
         ${compBadgesHTML}
       </div>
 
@@ -117,7 +126,9 @@ function renderOutpatientRowHTML(dp, today) {
       <div style="min-width:0;flex:1">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span style="font-size:15.5px;font-weight:750">${esc(p.initials)}</span>
+          ${renderProtoBadgeHTML(dp)}
           ${urgency.isOverdue ? `<span class="badge badge-overdue">⚠ 超期 ${urgency.overdueDays} 天 · 待回院</span>` : ''}
+          ${dp.lrUpgradeAlert ? `<span class="badge badge-placeholder" style="background:var(--amber-soft);color:var(--amber)">⚠️ 达转方案阈值</span>` : ''}
           <span class="badge badge-outpatient">${esc(dp.branchLabel)}</span>
           <span style="font-size:12.5px;font-weight:650;color:var(--accent)">${esc(stageText)}</span>
           ${activeCount > 0 ? `<span class="badge badge-placeholder">并发症 ${activeCount}</span>` : ''}
@@ -150,6 +161,7 @@ function renderArchivedRowHTML(dp) {
       <div style="min-width:0;flex:1">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           <span style="font-size:15.5px;font-weight:750">${esc(p.initials)}</span>
+          ${renderProtoBadgeHTML(dp)}
           <span class="badge badge-archived">已结疗</span>
           <span class="badge badge-outpatient">${esc(dp.branchLabel)}</span>
         </div>
@@ -176,20 +188,22 @@ function buildFilteredListHTML(seg, queryRaw, lists, today) {
     const initHit = String(dp.patient.initials || '').toUpperCase().includes(q);
     const mrnHit = String(dp.patient.mrn || '').toUpperCase().includes(q);
     const bedHit = dp.currentBed && String(dp.currentBed).toUpperCase().includes(q);
-    return Boolean(initHit || mrnHit || bedHit);
+    const phoneHit = dp.patient.phone && String(dp.patient.phone).includes(q);
+    const protoHit = String(dp.protocolShortName || '').toUpperCase().includes(q);
+    return Boolean(initHit || mrnHit || bedHit || phoneHit || protoHit);
   });
 
   if (filtered.length === 0) {
     const emptyTexts = {
-      inpatient: q ? '未匹配到符合条件的在院患者' : '当前无在院患者',
-      outpatient: q ? '未匹配到符合条件的出院随访患者' : '当前无出院随访患者',
+      inpatient: q ? '未匹配到符合条件的在院患者' : '当前筛选方案无在院患者',
+      outpatient: q ? '未匹配到符合条件的出院随访患者' : '当前筛选方案无出院随访患者',
       archived: q ? '未匹配到符合条件的已结疗患者' : '暂无已结疗归档患者'
     };
     return `
       <div class="empty-card" style="margin-top:8px">
         <div class="empty-title" style="font-size:15px">${esc(emptyTexts[seg] || '暂无记录')}</div>
         <div class="empty-desc" style="margin-bottom:0">
-          ${q ? '请尝试修改或清空上方缩写/住院号过滤词。' : '点击右上角「+ 新建」录入患者，或在「设置」中载入演示数据。'}
+          ${q ? '请尝试修改或清空上方缩写/住院号过滤词。' : '可在顶部切换「全部 / 中高危B / 低危B / T-ALL」，或点击右上角「+ 新建」。'}
         </div>
       </div>
     `;
@@ -233,16 +247,21 @@ export function renderPatientsView(container, ctx) {
 
   const seg = ctx.uiState.patientsSeg;
   const queryRaw = ctx.uiState.patientsQuery || '';
+  const protoFilter = ctx.uiState.listProtocolFilter || 'all';
+
+  const basePatients = protoFilter === 'all'
+    ? ctx.derivedPatients
+    : ctx.derivedPatients.filter((dp) => dp.protocolId === protoFilter);
 
   const lists = {
-    inpatient: ctx.derivedPatients
+    inpatient: basePatients
       .filter((dp) => dp.status === 'inpatient')
       .sort((a, b) => String(a.currentBed || '999').localeCompare(String(b.currentBed || '999'), 'zh-CN', { numeric: true })),
     outpatient: sortOutpatientsByUrgency(
-      ctx.derivedPatients.filter((dp) => dp.status === 'outpatient'),
+      basePatients.filter((dp) => dp.status === 'outpatient'),
       today
     ),
-    archived: ctx.derivedPatients
+    archived: basePatients
       .filter((dp) => dp.status === 'archived')
       .sort((a, b) => {
         const endA = a.lastStageEntry?.endDate || a.patient.updatedAt || '';
@@ -252,20 +271,18 @@ export function renderPatientsView(container, ctx) {
   };
 
   container.innerHTML = `
-    <!-- N2 顶部分段：在院 / 出院 / 已结疗 -->
     <div class="segmented-control" role="tablist" aria-label="患者分类">
       <button type="button" class="seg-btn ${seg === 'inpatient' ? 'active' : ''}" data-pt-seg="inpatient">在院 (${lists.inpatient.length})</button>
       <button type="button" class="seg-btn ${seg === 'outpatient' ? 'active' : ''}" data-pt-seg="outpatient">出院 (${lists.outpatient.length})</button>
       <button type="button" class="seg-btn ${seg === 'archived' ? 'active' : ''}" data-pt-seg="archived">已结疗 (${lists.archived.length})</button>
     </div>
 
-    <!-- N2 轻量缩写 / 住院号 / 床号过滤栏 -->
     <div class="patient-filter-bar">
       <input
         id="pt-search-input"
         class="patient-filter-input"
         type="search"
-        placeholder="按姓名缩写 / 住院号 / 床号快速过滤…"
+        placeholder="按姓名缩写 / 住院号 / 床号 / 电话过滤…"
         value="${esc(queryRaw)}"
         autocomplete="off"
       >
@@ -289,7 +306,6 @@ export function renderPatientsView(container, ctx) {
     });
   });
 
-  // P2-3：仅局部刷新列表容器 DOM，处理中文拼音 IME compositionstart/compositionend，绝不重绘 <input>
   let isComposing = false;
   const applyLiveFilter = () => {
     if (!listRegionEl) return;

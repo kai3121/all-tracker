@@ -1,5 +1,4 @@
-// 子页 1：化疗临床执行矩阵（满足 v4.0 验收标准 X1–X5）
-// 二维粘性矩阵（冻结双行药名/剂量表头 + 冻结左侧日期列 + 今日浅蓝高亮）、单击格切换已用/未用、本日全标已用、未用药顺延 N 天、列/格增删改、三唑类红字警示、HD-MTX 前次结论带出与校正 CCR 计算器
+// 子页 1：化疗临床执行矩阵（v5.0：支持列标准单量 unitDose 实时自动换算 C1、三方案 + 跨方案升级前历史矩阵查阅、T-ALL VEN 5档首日爬坡、HD-MTX 3g/5g CCR 计算）
 import { genId, nowISO } from '../constants.js';
 import {
   todayStr,
@@ -8,11 +7,15 @@ import {
   diffDays,
   isOpenDate,
   sortStageHistory,
+  getPatientProtocol,
+  resolveStageMeta,
   getChemoCycleOptionsForStage,
   getDefaultCycleKeyForStage,
   resolveMatrixPlanDateBounds,
   generateChemoPlanForStage,
   recalculatePendingChemoItems,
+  previewColumnDoseByUnitDose,
+  recalculateColumnByUnitDose,
   shiftPendingChemoCells,
   calcCorrectedCcr,
   isOralRoutineDrug,
@@ -24,7 +27,7 @@ import { esc, openSheet, closeOverlay, confirmDialog, showToast } from '../ui.js
 import { openMeasurementModal } from './detail-modals.js';
 
 function clonePatient(p) {
-  return structuredClone ? structuredClone(p) : JSON.parse(JSON.stringify(p));
+  return typeof structuredClone === 'function' ? structuredClone(p) : JSON.parse(JSON.stringify(p));
 }
 
 function computeDayLabel(baseStartDate, dateStr) {
@@ -41,7 +44,12 @@ function sortPlanCells(plan) {
   });
 }
 
-// 1. 新增 / 编辑 / 删除 药物列（X4）
+function canRecalcByUnitDose(col) {
+  if (!col) return false;
+  return col.calcType === 'bsa' || col.calcType === 'bsa_cap' || col.calcType === 'weight_kg' || col.calcType === 'fixed';
+}
+
+// 1. 新增 / 编辑 / 删除 药物列（v5.0 C1：修改标准单量 unitDose 实时按 BSA/体重自动换算整列未执行剂量）
 function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
   const plan = (patient.chemoPlans || []).find((cp) => cp.id === planId);
   if (!plan) return;
@@ -52,6 +60,10 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
     drug: '',
     drugTag: 'OTHER',
     standard: '个体化医嘱',
+    calcType: 'bsa',
+    unitDose: null,
+    unit: 'mg',
+    maxDose: null,
     actualDose: '',
     route: '静滴，qd',
     dnrMgPerM2: null,
@@ -59,22 +71,72 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
     note: ''
   };
 
+  const supportsUnitRecalc = existing ? canRecalcByUnitDose(existing) : true;
+  const basis = plan.basis || {};
+  const colCells = existing ? (plan.cells || []).filter((c) => c.colId === existing.colId) : [];
+  const pendingAutoCount = colCells.filter((c) => c.status !== 'done' && !c.customized).length;
+  const lockedCount = colCells.length - pendingAutoCount;
+  const perUnitSuffix = rec.calcType === 'weight_kg' ? `${rec.unit || 'mg'}/kg` : (rec.calcType === 'fixed' ? (rec.unit || 'mg') : `${rec.unit || 'mg'}/m²`);
+
+  const unitRecalcBoxHTML = supportsUnitRecalc ? `
+    <div class="smart-unit-box">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        <span style="font-size:13px;font-weight:750;color:var(--accent)">🧮 标准单量自动换算（实时联动）</span>
+        <span style="font-size:11.5px;color:var(--text-tertiary)">
+          当前基准：BSA ${basis.bsa != null ? `${Number(basis.bsa).toFixed(2)} m²` : '未测'} · 体重 ${basis.weightKg ?? '未录'} kg${rec.maxDose != null ? ` · 极量 ${rec.maxDose}${rec.unit || ''}` : ''}
+        </span>
+      </div>
+      <div class="form-row-2" style="margin-bottom:4px">
+        <div class="form-group" style="margin-bottom:4px">
+          <label class="form-label" style="font-size:11.5px">标准单量 (unitDose)</label>
+          <div style="display:flex;align-items:center;gap:6px">
+            <input id="col-unit-dose" class="form-input" type="number" step="any" min="0" inputmode="decimal" placeholder="如 1000、800、5" value="${rec.unitDose !== null && rec.unitDose !== undefined ? esc(rec.unitDose) : ''}">
+            <span style="font-size:12px;font-weight:650;color:var(--text-secondary);white-space:nowrap">${esc(perUnitSuffix)}</span>
+          </div>
+        </div>
+        ${!existing ? `
+          <div class="form-group" style="margin-bottom:4px">
+            <label class="form-label" style="font-size:11.5px">计算基准与单位</label>
+            <div style="display:flex;gap:4px">
+              <select id="col-calc-type" class="form-select" style="flex:1.3">
+                <option value="bsa" selected>按 BSA (/m²)</option>
+                <option value="weight_kg">按体重 (/kg)</option>
+                <option value="fixed">固定总量</option>
+              </select>
+              <input id="col-unit-str" class="form-input" type="text" style="flex:0.8" placeholder="mg" value="${esc(rec.unit || 'mg')}">
+            </div>
+          </div>
+        ` : `
+          <div class="form-group" style="margin-bottom:4px">
+            <label class="form-label" style="font-size:11.5px">列未执行格联动范围</label>
+            <div style="font-size:12px;color:var(--text-secondary);padding:8px 0">
+              待联动 <strong>${pendingAutoCount}</strong> 格 · 已用/单格手调锁定 <strong>${lockedCount}</strong> 格
+            </div>
+          </div>
+        `}
+      </div>
+      <div id="col-unit-preview" class="unit-recalc-preview" style="display:none"></div>
+    </div>
+  ` : '';
+
   const bodyHTML = `
     <div id="col-err" class="form-error" style="display:none"></div>
     <form id="col-form" novalidate>
       <div class="form-group">
         <label class="form-label">药物名称<span class="req">*</span></label>
-        <input id="col-drug" class="form-input" type="text" placeholder="如 右丙亚胺、门冬酰胺酶、长春地辛" value="${esc(rec.drug || '')}" required>
+        <input id="col-drug" class="form-input" type="text" placeholder="如 阿糖胞苷 (Ara-C)、大剂量MTX" value="${esc(rec.drug || '')}" required>
       </div>
+
+      ${unitRecalcBoxHTML}
 
       <div class="form-row-2">
         <div class="form-group">
-          <label class="form-label">实际单日/单次剂量<span class="req">*</span></label>
-          <input id="col-dose" class="form-input" type="text" placeholder="如 1.25 mg、250 mg" value="${esc(rec.actualDose || '')}" required>
+          <label class="form-label">全列实际单次给药剂量<span class="req">*</span></label>
+          <input id="col-dose" class="form-input" type="text" placeholder="如 1.25 mg、576 mg" value="${esc(rec.actualDose || '')}" required>
         </div>
         <div class="form-group">
           <label class="form-label">方案标准剂量说明</label>
-          <input id="col-std" class="form-input" type="text" placeholder="如 1.5 mg/m²" value="${esc(rec.standard || '')}">
+          <input id="col-std" class="form-input" type="text" placeholder="如 800 mg/m²" value="${esc(rec.standard || '')}">
         </div>
       </div>
 
@@ -95,7 +157,9 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
               ['BLINA', '贝林妥欧 (BLINA)'],
               ['IT', '三联鞘注 (IT)'],
               ['PEGASP', '培门冬酶 (PEGASP)'],
-              ['6MP', '巯嘌呤 (6MP)']
+              ['6MP', '巯嘌呤 (6MP)'],
+              ['DAS', '达沙替尼 (DAS)'],
+              ['HHT', '高三尖杉酯碱 (HHT)']
             ].map(([k, lbl]) => `<option value="${k}" ${rec.drugTag === k ? 'selected' : ''}>${lbl}</option>`).join('')}
           </select>
         </div>
@@ -124,13 +188,13 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
       ` : `
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-secondary);margin-bottom:10px;cursor:pointer">
           <input id="col-sync-pending" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--accent)">
-          <span>同步更新本列所有「未用」且未单独手调格的剂量</span>
+          <span>同步更新本列所有「未用」且未单独手调格的剂量（已用与单格手调格严格锁定）</span>
         </label>
       `}
 
       <div class="form-group">
         <label class="form-label">列备注 / 调量说明</label>
-        <input id="col-note" class="form-input" type="text" placeholder="如 合用三唑类减量、个体化加用护心等" value="${esc(rec.note || '')}">
+        <input id="col-note" class="form-input" type="text" placeholder="如 按80%减量至 800 mg/m²、合用三唑类减量等" value="${esc(rec.note || '')}">
       </div>
 
       <div style="display:flex;gap:8px;margin-top:6px">
@@ -139,6 +203,10 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
       </div>
     </form>
   `;
+
+  let unitDoseChangedByUser = false;
+  let manualActualDoseOverride = false;
+  let lastPreviewedActualDose = null;
 
   const save = async (c) => {
     const err = c.querySelector('#col-err');
@@ -151,6 +219,8 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
     const dnrRaw = c.querySelector('#col-dnr').value.trim();
     const dnrMgPerM2 = dnrRaw !== '' && Number(dnrRaw) > 0 ? Number(dnrRaw) : (drugTag === 'DNR' ? 25 : null);
     const note = c.querySelector('#col-note').value.trim();
+    const rawUnitStr = c.querySelector('#col-unit-dose')?.value.trim() ?? '';
+    const parsedUnitDose = rawUnitStr !== '' && Number(rawUnitStr) > 0 ? Number(rawUnitStr) : null;
 
     if (!drug || !actualDose || !route) {
       err.textContent = '请完整填写药物名称、实际剂量与给药途径';
@@ -165,48 +235,102 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
     targetPlan.cells = targetPlan.cells || [];
 
     if (existing) {
+      const syncPending = Boolean(c.querySelector('#col-sync-pending')?.checked);
+      // C1：若修改了标准单量 unitDose 且未额外覆盖手填剂量，走标准单量实时重算引擎（保持后续随身高体重自动联动）
+      if (
+        supportsUnitRecalc &&
+        parsedUnitDose !== null &&
+        (unitDoseChangedByUser || parsedUnitDose !== existing.unitDose) &&
+        !manualActualDoseOverride &&
+        syncPending
+      ) {
+        const recalcRes = recalculateColumnByUnitDose(targetPlan, existing.colId, parsedUnitDose, {
+          newStandard: standard,
+          note
+        });
+        const idxPlan = (next.chemoPlans || []).findIndex((cp) => cp.id === planId);
+        if (idxPlan !== -1) {
+          const updColIdx = recalcRes.plan.columns.findIndex((x) => x.colId === existing.colId);
+          if (updColIdx !== -1) {
+            recalcRes.plan.columns[updColIdx] = {
+              ...recalcRes.plan.columns[updColIdx],
+              drug,
+              drugTag,
+              route,
+              dnrMgPerM2,
+              isOralRoutine: isOral
+            };
+          }
+          next.chemoPlans[idxPlan] = recalcRes.plan;
+        }
+        next.updatedAt = nowISO();
+        if (!(await ctx.savePatient(next))) return;
+        closeOverlay();
+        showToast(`已按标准单量 ${parsedUnitDose} 重算为 ${recalcRes.preview.actualDose}，同步 ${recalcRes.updatedCellCount} 个未执行格`);
+        return;
+      }
+
       const idx = targetPlan.columns.findIndex((x) => x.colId === existing.colId);
       if (idx !== -1) {
-        const doseChanged = actualDose !== existing.actualDose;
+        const isUnitRecalcOnly = Boolean(
+          supportsUnitRecalc &&
+          parsedUnitDose !== null &&
+          (unitDoseChangedByUser || parsedUnitDose !== existing.unitDose) &&
+          !manualActualDoseOverride
+        );
+        const unitPreview = isUnitRecalcOnly
+          ? previewColumnDoseByUnitDose(existing, parsedUnitDose, targetPlan.basis || {})
+          : null;
+        const resolvedActualDose = unitPreview ? unitPreview.actualDose : actualDose;
+        const resolvedStandard = unitPreview && (!c.querySelector('#col-std')?.value.trim() || standard === existing.standard)
+          ? unitPreview.standard
+          : standard;
+        const doseChangedManually = !isUnitRecalcOnly && (resolvedActualDose !== existing.actualDose || manualActualDoseOverride);
+
         targetPlan.columns[idx] = {
           ...existing,
           drug,
           drugTag,
-          standard,
+          standard: resolvedStandard,
+          unitDose: parsedUnitDose !== null ? parsedUnitDose : existing.unitDose,
           route,
           dnrMgPerM2,
           isOralRoutine: isOral,
-          actualDose,
-          doseCustomized: Boolean(existing.doseCustomized || doseChanged),
+          actualDose: resolvedActualDose,
+          doseCustomized: isUnitRecalcOnly ? false : Boolean(existing.doseCustomized || doseChangedManually),
           note
         };
-        const syncPending = Boolean(c.querySelector('#col-sync-pending')?.checked);
         if (syncPending) {
           targetPlan.cells = targetPlan.cells.map((cell) => {
             if (cell.colId === existing.colId && cell.status !== 'done' && !cell.customized) {
-              return { ...cell, dose: actualDose };
+              return { ...cell, dose: resolvedActualDose };
             }
             return cell;
           });
         }
       }
     } else {
+      const chosenCalcType = parsedUnitDose !== null
+        ? (c.querySelector('#col-calc-type')?.value || 'bsa')
+        : 'fixed';
+      const chosenUnit = (c.querySelector('#col-unit-str')?.value || 'mg').trim();
       const newColId = genId('col');
       const newCol = {
         colId: newColId,
         drug,
         drugTag,
         standard,
-        calcType: 'fixed',
-        unitDose: null,
-        unit: '',
+        calcType: chosenCalcType,
+        unitDose: parsedUnitDose,
+        unit: chosenUnit,
         maxDose: null,
         blinaConfig: null,
+        hasRampDay: false,
         route,
         dnrMgPerM2,
         isOralRoutine: isOral || isOralRoutineDrug({ drug, route, drugTag }),
         actualDose,
-        doseCustomized: true,
+        doseCustomized: parsedUnitDose === null || manualActualDoseOverride,
         note
       };
       targetPlan.columns.push(newCol);
@@ -220,7 +344,7 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
           dayLabel: computeDayLabel(baseStartDate, initDate) || 'D1',
           dose: actualDose,
           status: 'pending',
-          customized: true,
+          customized: parsedUnitDose === null,
           note: ''
         });
         sortPlanCells(targetPlan);
@@ -234,11 +358,69 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
   };
 
   openSheet({
-    title: existing ? '编辑药物列' : '新增自定义药物列',
+    title: existing ? `编辑药物列 · ${existing.drug}` : '新增自定义药物列',
     bodyHTML,
     rightActionText: '保存',
     onRightAction: save,
     onMount: (c) => {
+      const unitInp = c.querySelector('#col-unit-dose');
+      const calcTypeSel = c.querySelector('#col-calc-type');
+      const unitStrInp = c.querySelector('#col-unit-str');
+      const doseInp = c.querySelector('#col-dose');
+      const stdInp = c.querySelector('#col-std');
+      const prevBox = c.querySelector('#col-unit-preview');
+
+      const refreshUnitPreview = (applyToInputs = false) => {
+        if (!unitInp || !prevBox) return;
+        const raw = unitInp.value.trim();
+        const num = Number(raw);
+        if (!raw || !Number.isFinite(num) || num <= 0) {
+          prevBox.style.display = 'none';
+          return;
+        }
+        const tplCol = existing
+          ? { ...existing }
+          : {
+              ...rec,
+              calcType: calcTypeSel?.value || 'bsa',
+              unit: (unitStrInp?.value || 'mg').trim(),
+              standard: ''
+            };
+        const preview = previewColumnDoseByUnitDose(tplCol, num, basis);
+        if (!preview) {
+          prevBox.style.display = 'none';
+          return;
+        }
+        prevBox.style.display = 'block';
+        prevBox.innerHTML = `
+          <div><strong>实时换算结果：${esc(preview.actualDose)}</strong>（标准：${esc(preview.standard)}${preview.extraNote ? ` · ${esc(preview.extraNote)}` : ''}）</div>
+          ${existing ? `<div style="font-size:11.5px;margin-top:2px;opacity:0.9">保存后自动更新本列 <strong>${pendingAutoCount}</strong> 个未执行格，已执行与单格手调的 <strong>${lockedCount}</strong> 格保持锁定不变。</div>` : ''}
+        `;
+        if (applyToInputs) {
+          lastPreviewedActualDose = preview.actualDose;
+          manualActualDoseOverride = false;
+          if (doseInp) doseInp.value = preview.actualDose;
+          if (stdInp) stdInp.value = preview.standard;
+        }
+      };
+
+      unitInp?.addEventListener('input', () => {
+        unitDoseChangedByUser = true;
+        refreshUnitPreview(true);
+      });
+      calcTypeSel?.addEventListener('change', () => refreshUnitPreview(true));
+      unitStrInp?.addEventListener('input', () => refreshUnitPreview(true));
+
+      doseInp?.addEventListener('input', () => {
+        if (lastPreviewedActualDose !== null && doseInp.value.trim() !== lastPreviewedActualDose) {
+          manualActualDoseOverride = true;
+        }
+      });
+
+      if (rec.unitDose != null) {
+        refreshUnitPreview(false);
+      }
+
       c.querySelector('#col-form')?.addEventListener('submit', (e) => { e.preventDefault(); save(c); });
       c.querySelector('#col-del-btn')?.addEventListener('click', async () => {
         if ((plan.columns || []).length <= 1) {
@@ -267,7 +449,7 @@ function openChemoColumnModal(patient, planId, colId, baseStartDate, ctx) {
   });
 }
 
-// 2. 新增 / 编辑 / 删除 单个给药单元格（X1、X4）
+// 2. 新增 / 编辑 / 删除 单个给药单元格
 function openChemoCellModal(patient, planId, cellId, baseStartDate, ctx, preset = null) {
   const plan = (patient.chemoPlans || []).find((cp) => cp.id === planId);
   if (!plan || !Array.isArray(plan.columns) || plan.columns.length === 0) return;
@@ -313,7 +495,7 @@ function openChemoCellModal(patient, planId, cellId, baseStartDate, ctx, preset 
       <div class="form-group">
         <label class="form-label">当日医嘱剂量<span class="req">*</span></label>
         <input id="cell-dose" class="form-input" type="text" placeholder="如 1.25 mg、80% 减量 4.00 g" value="${esc(rec.dose || '')}" required>
-        <div class="form-hint" id="cell-col-ref-hint">列实时计算值：${esc(defaultCol.actualDose || '—')}（手动修改后将自动加锁保护，不被身高体重重算覆盖）</div>
+        <div class="form-hint" id="cell-col-ref-hint">列实时计算值：${esc(defaultCol.actualDose || '—')}（单格手动修改后自动加锁保护，不被列级标准单量或身高体重重算覆盖）</div>
       </div>
 
       <div class="form-group">
@@ -425,7 +607,7 @@ function openChemoCellModal(patient, planId, cellId, baseStartDate, ctx, preset 
   });
 }
 
-// 3. 未用药顺延 N 天弹窗（X3）
+// 3. 未用药顺延 N 天弹窗
 function openShiftPendingCellsModal(patient, planId, baseStartDate, ctx) {
   const plan = (patient.chemoPlans || []).find((cp) => cp.id === planId);
   if (!plan) return;
@@ -537,40 +719,56 @@ function openShiftPendingCellsModal(patient, planId, baseStartDate, ctx) {
 export function renderPatientChemoView(container, dp, ctx) {
   if (!dp) return;
   const p = dp.patient;
+  const patientProto = dp.protocol || getPatientProtocol(p, ctx.protocols || ctx.protocol);
+  const protocolsMapOrSingle = ctx.protocols || patientProto;
   const today = todayStr();
   const sortedSh = sortStageHistory(p.stageHistory || []);
 
-  // 跟踪患者当前开放阶段，推进或更改阶段后自动对齐最新阶段
   const activeOpenStageId = dp.currentStageEntry?.stageId || null;
   if (
     !ctx.uiState.chemoSel ||
     ctx.uiState.chemoSel.patientId !== p.id ||
     ctx.uiState.chemoSel.trackedCurrentStageId !== activeOpenStageId
   ) {
-    const defaultStageEntry = dp.currentStageEntry || sortedSh[sortedSh.length - 1] || { stageId: 'pvdl', startDate: p.enrollDate };
-    const defaultStage = ctx.protocol.stagesById[defaultStageEntry.stageId];
+    const defaultStageEntry = dp.currentStageEntry
+      || sortedSh[sortedSh.length - 1]
+      || { stageId: patientProto?.stages?.[0]?.id || 'pvdl', startDate: p.enrollDate };
+    const defaultStage = resolveStageMeta(
+      defaultStageEntry.stageId,
+      defaultStageEntry.protocolId,
+      p,
+      protocolsMapOrSingle,
+      defaultStageEntry.stageName
+    );
     ctx.uiState.chemoSel = {
       patientId: p.id,
       trackedCurrentStageId: activeOpenStageId,
       stageId: defaultStageEntry.stageId,
-      cycleKey: defaultStage ? getDefaultCycleKeyForStage(defaultStageEntry, defaultStage, today) : null,
+      cycleKey: defaultStage ? getDefaultCycleKeyForStage(defaultStageEntry, defaultStage, today, p) : null,
       showAllDays: false
     };
   }
   const sel = ctx.uiState.chemoSel;
-  const selectedStage = ctx.protocol.stagesById[sel.stageId] || dp.currentStage || ctx.protocol.stages[0];
+
+  const matchedShEntries = sortedSh.filter((s) => s.stageId === sel.stageId);
+  const selectedStageEntry = matchedShEntries[matchedShEntries.length - 1] || null;
+  const selectedStage = resolveStageMeta(
+    sel.stageId,
+    selectedStageEntry?.protocolId,
+    p,
+    protocolsMapOrSingle,
+    selectedStageEntry?.stageName
+  ) || dp.currentStage || patientProto.stages[0];
   sel.stageId = selectedStage.id;
 
-  const matchedShEntries = sortedSh.filter((s) => s.stageId === selectedStage.id);
-  const selectedStageEntry = matchedShEntries[matchedShEntries.length - 1] || null;
   const isHistoricalClosedStage = Boolean(
     dp.status === 'archived' || (selectedStageEntry && !isOpenDate(selectedStageEntry.endDate))
   );
 
-  const cycleOptions = getChemoCycleOptionsForStage(selectedStage, selectedStageEntry);
+  const cycleOptions = getChemoCycleOptionsForStage(selectedStage, selectedStageEntry, p);
   if (cycleOptions.length > 0) {
     if (!cycleOptions.some((o) => o.cycleKey === sel.cycleKey)) {
-      sel.cycleKey = getDefaultCycleKeyForStage(selectedStageEntry, selectedStage, today) || cycleOptions[0].cycleKey;
+      sel.cycleKey = getDefaultCycleKeyForStage(selectedStageEntry, selectedStage, today, p) || cycleOptions[0].cycleKey;
     }
   } else {
     sel.cycleKey = null;
@@ -584,19 +782,21 @@ export function renderPatientChemoView(container, dp, ctx) {
     selectedStageEntry || { stageId: selectedStage.id, startDate: p.enrollDate || today },
     selectedStage,
     sel.cycleKey,
-    today
+    today,
+    p
   );
 
-  // 阶段下拉选项
+  // 阶段下拉选项（含低危升级前跨方案历史阶段）
   const recordedStageIds = new Set(sortedSh.map((s) => s.stageId));
   const stageSelectOptionsHTML = [
     ...sortedSh.map((sh) => {
-      const st = ctx.protocol.stagesById[sh.stageId];
+      const st = resolveStageMeta(sh.stageId, sh.protocolId, p, protocolsMapOrSingle, sh.stageName);
       if (!st) return '';
-      const tag = isOpenDate(sh.endDate) ? '【当前阶段】' : '【已完成】';
+      const isCross = sh.protocolId && sh.protocolId !== p.protocolId;
+      const tag = isOpenDate(sh.endDate) ? '【当前阶段】' : (isCross ? '【原低危已完成】' : '【已完成】');
       return `<option value="${esc(st.id)}" ${st.id === selectedStage.id ? 'selected' : ''}>${tag} ${esc(st.name)}（${esc(sh.startDate)}）</option>`;
     }),
-    ...ctx.protocol.stages
+    ...(patientProto?.stages || [])
       .filter((st) => !recordedStageIds.has(st.id))
       .map((st) => `<option value="${esc(st.id)}" ${st.id === selectedStage.id ? 'selected' : ''}>[预览] ${esc(st.name)}</option>`)
   ].join('');
@@ -616,7 +816,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     </div>
   ` : '';
 
-  // 计算基准条 + 身高体重超 30 天黄字提醒
   const basis = currentPlan?.basis || {
     date: dp.latestMeasurement?.date || null,
     heightCm: dp.latestMeasurement?.heightCm ?? null,
@@ -640,28 +839,29 @@ export function renderPatientChemoView(container, dp, ctx) {
     </div>
   ` : '';
 
-  // 三唑类抗真菌药联动红字警示（按阶段+周期精确匹配）
-  const venVcrCheck = stageHasVenOrVcr(ctx.protocol, selectedStage.id, sel.cycleKey, currentPlan);
+  const venVcrCheck = stageHasVenOrVcr(selectedStage, currentPlan, sel.cycleKey, currentPlan, p);
   const showTriazoleWarning = dp.activeTriazoles.length > 0 && venVcrCheck.any;
   const triazoleDrugNames = [...new Set(dp.activeTriazoles.map((t) => t.drug))].join('、');
   const triazoleBannerHTML = showTriazoleWarning ? `
     <div class="danger-alert-strip" style="margin-bottom:10px">
       <strong>⚠ 在用三唑类抗真菌药（${esc(triazoleDrugNames)}）：</strong>
-      ${venVcrCheck.hasVen ? '维奈克拉 (VEN) 须按表6.2.1 大幅减量（伏立康唑稳态 60 mg/m²/d、泊沙康唑 40 mg/m²/d）；' : ''}
+      ${venVcrCheck.hasVen ? '维奈克拉 (VEN) 须按方案抗真菌联动表大幅减量；' : ''}
       ${venVcrCheck.hasVcr ? '长春新碱 (VCR) 须减量 50%（单次极量仍 ≤2 mg）；' : ''}
-      请点击对应药物格核对并锁定调量医嘱！
+      请点击对应药物列头或单元格核对并锁定调量医嘱！
       <button type="button" style="color:var(--red);text-decoration:underline;font-weight:700;margin-left:4px" id="jump-to-comp-from-chemo">查看抗真菌药 ›</button>
     </div>
   ` : '';
 
-  // X5 HD-MTX 前次结论带出 + 校正 CCR 计算器（表 5.4.4.1）+ 本次血药浓度监测
   let mtxSectionHTML = '';
+  const stdMtxDoseG = selectedStage.id.startsWith('lr_') ? 3 : 5;
+  const mtxTargetSteady = selectedStage.id.startsWith('lr_') ? '目标 33' : '目标 65';
+
   if (isHdMtxStage(selectedStage.id)) {
-    const prevMtx = getPreviousMtxMonitor(p, selectedStage.id, ctx.protocol);
+    const prevMtx = getPreviousMtxMonitor(p, selectedStage.id, protocolsMapOrSingle);
     const curMtx = currentPlan?.mtxMonitor || { c20h: null, c44h: null, c68h: null, cfDoses: null, nextAdjust: '' };
     const savedCcr = currentPlan?.ccrCalc || null;
     const initCcrEval = savedCcr && effectiveBsa
-      ? calcCorrectedCcr(savedCcr.rawCcr, effectiveBsa)
+      ? calcCorrectedCcr(savedCcr.rawCcr, effectiveBsa, stdMtxDoseG)
       : (savedCcr ? {
           rawCcr: savedCcr.rawCcr,
           correctedCcr: savedCcr.correctedCcr,
@@ -670,8 +870,8 @@ export function renderPatientChemoView(container, dp, ctx) {
           warn: savedCcr.suggestedPct < 100,
           danger: savedCcr.suggestedPct <= 40,
           advice: savedCcr.suggestedPct === 100
-            ? '校正 CCR > 85 ml/min/1.73m²：给 100% 标准剂量'
-            : (savedCcr.suggestedPct === 0 ? '校正 CCR < 20：建议暂停 HD-MTX 并请肾科会诊' : `按表 5.4.4.1 建议起始剂量调整为 ${savedCcr.suggestedPct}%`)
+            ? `校正 CCR > 85 ml/min/1.73m²：给 100% 标准剂量（${stdMtxDoseG} g/m²）`
+            : (savedCcr.suggestedPct === 0 ? '校正 CCR < 20：建议暂停 HD-MTX 并请肾科会诊' : `建议起始剂量调整为 ${savedCcr.suggestedPct}%`)
         } : null);
 
     const prevBannerHTML = prevMtx ? `
@@ -693,10 +893,9 @@ export function renderPatientChemoView(container, dp, ctx) {
       <section class="hub-card" style="margin-bottom:10px" aria-label="HD-MTX校正CCR计算与浓度监测">
         ${prevBannerHTML}
 
-        <!-- X5 校正 CCR 实时计算器（表 5.4.4.1） -->
         <div class="ccr-calc-box">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
-            <span style="font-size:13.5px;font-weight:750;color:var(--text-primary)">🧮 校正 CCR 起始剂量计算器（表 5.4.4.1）</span>
+            <span style="font-size:13.5px;font-weight:750;color:var(--text-primary)">🧮 校正 CCR 起始剂量计算器（标准 ${stdMtxDoseG} g/m²）</span>
             <span style="font-size:11.5px;color:var(--text-tertiary)">公式：实测 CCR × 1.73 / BSA(${effectiveBsa ? effectiveBsa.toFixed(2) : '未测'})</span>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -723,7 +922,7 @@ export function renderPatientChemoView(container, dp, ctx) {
           <div class="mtx-inputs-grid">
             <div>
               <label class="form-label" style="font-size:11px">20h 稳态 (μM)</label>
-              <input id="mtx-c20" class="form-input" style="padding:6px 8px;font-size:16px" type="number" step="0.01" inputmode="decimal" placeholder="目标 65" value="${curMtx.c20h ?? ''}">
+              <input id="mtx-c20" class="form-input" style="padding:6px 8px;font-size:16px" type="number" step="0.01" inputmode="decimal" placeholder="${esc(mtxTargetSteady)}" value="${curMtx.c20h ?? ''}">
             </div>
             <div>
               <label class="form-label" style="font-size:11px">44h 浓度 (μM)</label>
@@ -739,21 +938,20 @@ export function renderPatientChemoView(container, dp, ctx) {
             </div>
           </div>
           <div style="margin-top:6px">
-            <input id="mtx-next-adj" class="form-input" style="padding:7px 10px;font-size:16px" type="text" placeholder="记录下次 HD-MTX 剂量调整备忘（如 按6.1.2维持原量 / 减量20%并12-16h早测）" value="${esc(curMtx.nextAdjust || '')}">
+            <input id="mtx-next-adj" class="form-input" style="padding:7px 10px;font-size:16px" type="text" placeholder="记录下次 HD-MTX 剂量调整备忘（如 维持原量 / 减量20%并12-16h早测）" value="${esc(curMtx.nextAdjust || '')}">
           </div>
         ` : `<div style="font-size:12px;color:var(--text-tertiary)">请先点击下方「一键生成本阶段执行矩阵」后记录本程 MTX 浓度。</div>`}
       </section>
     `;
   }
 
-  // 二维临床执行矩阵主体区（X1、X3、X4）
   let planBodyHTML = '';
   if (!currentPlan) {
     planBodyHTML = `
       <div class="empty-card" style="margin-top:8px">
         <div class="empty-title">本阶段尚未生成化疗执行矩阵</div>
         <div class="empty-desc">
-          将依据《CCCG-I/HR-B-ALL-2025 V1.2》官方剂量公式，结合患者最近身高体重${dp.bsaText ? `（BSA ${esc(dp.bsaText)} m²）` : ''}与月龄自动生成二维临床执行矩阵。
+          将依据《${esc(patientProto?.name || 'CCCG-ALL-2025')}》官方剂量公式，结合患者最近身高体重${dp.bsaText ? `（BSA ${esc(dp.bsaText)} m²）` : ''}与月龄自动生成二维临床执行矩阵。
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="chemo-generate-btn">一键生成本阶段执行矩阵</button>
       </div>
@@ -764,7 +962,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     const totalCells = cells.length;
     const doneCells = cells.filter((c) => c.status === 'done').length;
 
-    // 组织 (date -> colId -> cell[]) 映射与日期行集合
     const cellsByDateCol = new Map();
     const dayLabelByDate = new Map();
     const dateSet = new Set();
@@ -797,10 +994,10 @@ export function renderPatientChemoView(container, dp, ctx) {
         (venVcrCheck.hasVcr && col.drugTag === 'VCR')
       );
       return `
-        <th class="matrix-col-hdr ${triazoleHit ? 'is-triazole-col' : ''}">
+        <th class="matrix-col-hdr ${triazoleHit ? 'is-triazole-col' : ''}" data-edit-col="${esc(col.colId)}" style="cursor:pointer" title="点击修改标准单量或列剂量">
           <div class="matrix-col-hdr-top">
             <span class="matrix-col-drug">${esc(col.drug)}</span>
-            <button type="button" class="matrix-col-edit-btn" data-edit-col="${esc(col.colId)}" title="编辑或删除该药物列" aria-label="编辑${esc(col.drug)}列">✎</button>
+            <button type="button" class="matrix-col-edit-btn" data-edit-col="${esc(col.colId)}" title="修改标准单量 / 编辑药物列" aria-label="编辑${esc(col.drug)}列">✎</button>
           </div>
           <div class="matrix-col-std">${esc(col.standard || '—')}${col.route ? ` · ${esc(col.route)}` : ''}</div>
           ${triazoleHit ? '<div class="matrix-col-warn-tag">⚠ 三唑类需减量</div>' : ''}
@@ -809,7 +1006,7 @@ export function renderPatientChemoView(container, dp, ctx) {
     }).join('');
 
     const headRow2ColsHTML = columns.map((col) => `
-      <th class="matrix-col-dose">
+      <th class="matrix-col-dose" data-edit-col="${esc(col.colId)}" style="cursor:pointer" title="点击修改标准单量实时联动">
         <span class="matrix-actual-dose-val">${esc(col.actualDose || '—')}</span>
         ${col.doseCustomized ? '<span class="matrix-mini-lock" title="列剂量已手调锁定">手调</span>' : ''}
       </th>
@@ -872,7 +1069,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     }).join('');
 
     planBodyHTML = `
-      <!-- 矩阵顶部快捷操作栏（X1、X3、X4） -->
       <div class="matrix-toolbar-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
           <div style="font-size:12.5px;font-weight:650;color:var(--text-secondary)">
@@ -895,11 +1091,10 @@ export function renderPatientChemoView(container, dp, ctx) {
           ${!isHistoricalClosedStage ? `<button type="button" class="btn btn-secondary btn-xs" id="chemo-recalc-btn">按最新BSA重算</button>` : ''}
         </div>
         <div style="font-size:11px;color:var(--text-tertiary);margin-top:5px">
-          操作说明：<strong>单击任意药格</strong>直接切换「✓ 已用 / ○ 未用」；点药格右上角 <strong>✎</strong> 单独改剂量或备注；左右滑动查看全部药物列。
+          操作说明：<strong>点击任意药物列头</strong>可修改标准单量（如 1000→800）实时自动换算未用格；<strong>单击药格</strong>切换已用/未用；点药格 <strong>✎</strong> 单格调量。
         </div>
       </div>
 
-      <!-- X1 二维粘性临床执行矩阵（容器内横向滚动，外层页面零溢出） -->
       <div class="matrix-scroll-wrap" role="region" aria-label="化疗二维临床执行矩阵">
         <table class="chemo-matrix-table">
           <thead>
@@ -921,10 +1116,9 @@ export function renderPatientChemoView(container, dp, ctx) {
   }
 
   container.innerHTML = `
-    <!-- 顶部阶段与周期切换 -->
     <div class="hub-card" style="margin-bottom:10px;padding:10px 12px">
       <div class="form-group" style="margin-bottom:${cycleOptions.length > 0 ? '8px' : '0'}">
-        <label class="form-label" for="chemo-stage-select">选择治疗阶段</label>
+        <label class="form-label" for="chemo-stage-select">选择治疗阶段（${esc(dp.protocolShortName)}）</label>
         <select id="chemo-stage-select" class="form-select" style="padding:7px 10px;font-size:16px">
           ${stageSelectOptionsHTML}
         </select>
@@ -932,7 +1126,6 @@ export function renderPatientChemoView(container, dp, ctx) {
       ${cycleTabsHTML}
     </div>
 
-    <!-- 计算基准条 + 常驻安全免责提示（X2） -->
     <div class="chemo-basis-card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
         <div style="font-size:12.5px;color:var(--text-primary)">
@@ -956,13 +1149,11 @@ export function renderPatientChemoView(container, dp, ctx) {
     ${planBodyHTML}
   `;
 
-  // 自动将当前激活周期滚动居中展示
   const activePill = container.querySelector('.cycle-pill.active');
   if (activePill && typeof activePill.scrollIntoView === 'function') {
     activePill.scrollIntoView({ inline: 'center', block: 'nearest' });
   }
 
-  // 事件绑定：阶段与周期切换
   container.querySelector('#chemo-stage-select')?.addEventListener('change', (e) => {
     sel.stageId = e.target.value;
     sel.cycleKey = null;
@@ -985,10 +1176,9 @@ export function renderPatientChemoView(container, dp, ctx) {
   container.querySelector('#chemo-update-hw-btn')?.addEventListener('click', () => openMeasurementModal(p, null, ctx));
   container.querySelector('#jump-to-comp-from-chemo')?.addEventListener('click', () => ctx.openPatientSubpage('complications'));
 
-  // 一键生成本阶段执行矩阵
   container.querySelector('#chemo-generate-btn')?.addEventListener('click', async () => {
     const effectiveEntry = selectedStageEntry || { stageId: selectedStage.id, startDate: today };
-    const plan = generateChemoPlanForStage(p, effectiveEntry, selectedStage, ctx.protocol, sel.cycleKey, today);
+    const plan = generateChemoPlanForStage(p, effectiveEntry, selectedStage, patientProto, sel.cycleKey, today);
     if (!plan) return;
     const next = clonePatient(p);
     next.chemoPlans = Array.isArray(next.chemoPlans) ? next.chemoPlans : [];
@@ -999,7 +1189,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     }
   });
 
-  // 单击格切换已用 / 未用（X1）
   container.querySelectorAll('[data-toggle-cell]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!currentPlan) return;
@@ -1015,7 +1204,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     });
   });
 
-  // 本日/指定日全标已用（X3）
   const markDateAllDone = async (dateStr) => {
     if (!currentPlan || !dateStr) return;
     const next = clonePatient(p);
@@ -1041,18 +1229,17 @@ export function renderPatientChemoView(container, dp, ctx) {
     btn.addEventListener('click', () => markDateAllDone(btn.getAttribute('data-mark-day-done')));
   });
 
-  // 未用药顺延 N 天（X3）
   container.querySelector('#chemo-shift-days-btn')?.addEventListener('click', () => {
     if (currentPlan) openShiftPendingCellsModal(p, currentPlan.id, baseStartDate, ctx);
   });
 
-  // 列 / 格 增删改（X4）
   container.querySelector('#chemo-add-col-btn')?.addEventListener('click', () => {
     if (currentPlan) openChemoColumnModal(p, currentPlan.id, null, baseStartDate, ctx);
   });
-  container.querySelectorAll('[data-edit-col]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (currentPlan) openChemoColumnModal(p, currentPlan.id, btn.getAttribute('data-edit-col'), baseStartDate, ctx);
+  container.querySelectorAll('[data-edit-col]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (currentPlan) openChemoColumnModal(p, currentPlan.id, el.getAttribute('data-edit-col'), baseStartDate, ctx);
     });
   });
 
@@ -1075,7 +1262,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     });
   });
 
-  // 手动按最新 BSA 重算未用药格（X2）
   container.querySelector('#chemo-recalc-btn')?.addEventListener('click', async () => {
     if (!currentPlan || isHistoricalClosedStage) return;
     const cells = currentPlan.cells || [];
@@ -1097,7 +1283,7 @@ export function renderPatientChemoView(container, dp, ctx) {
       p,
       effectiveEntry,
       selectedStage,
-      ctx.protocol,
+      patientProto,
       { includeCustomized: false, refDate: today }
     );
 
@@ -1112,7 +1298,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     }
   });
 
-  // X5 校正 CCR 实时计算与保存
   const ccrInput = container.querySelector('#ccr-raw-input');
   const ccrResultBox = container.querySelector('#ccr-live-result');
   ccrInput?.addEventListener('input', () => {
@@ -1126,7 +1311,7 @@ export function renderPatientChemoView(container, dp, ctx) {
       }
       return;
     }
-    const res = calcCorrectedCcr(rawVal, effectiveBsa);
+    const res = calcCorrectedCcr(rawVal, effectiveBsa, stdMtxDoseG);
     if (!res) {
       ccrResultBox.style.display = 'none';
       return;
@@ -1146,7 +1331,7 @@ export function renderPatientChemoView(container, dp, ctx) {
       showToast(effectiveBsa > 0 ? '请先输入正数实测 CCR (ml/min)' : '请先录入患者身高体重计算 BSA');
       return;
     }
-    const res = calcCorrectedCcr(rawVal, effectiveBsa);
+    const res = calcCorrectedCcr(rawVal, effectiveBsa, stdMtxDoseG);
     if (!res) return;
     const next = clonePatient(p);
     const targetPlan = (next.chemoPlans || []).find((cp) => cp.id === currentPlan.id);
@@ -1162,7 +1347,6 @@ export function renderPatientChemoView(container, dp, ctx) {
     }
   });
 
-  // 保存 HD-MTX 浓度与下次调量备忘
   container.querySelector('#save-mtx-mon-btn')?.addEventListener('click', async () => {
     if (!currentPlan) return;
     const parseOptNum = (selStr) => {

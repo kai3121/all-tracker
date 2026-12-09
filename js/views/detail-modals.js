@@ -1,6 +1,13 @@
-// 患者治疗主页、阶段档案与各临床子记录模态框（满足 v4.0 验收标准 Q1–Q3、T1、T2、T4、X2）
+// 患者治疗主页、阶段档案、离线智能化验导入、低危→中高危方案升级及各临床子记录模态框（v5.0：满足 M4、L1、L2、C4、Q1–Q3、T1、T2、T4、X2）
 import {
+  IHR_PROTOCOL_ID,
+  LR_PROTOCOL_ID,
+  TALL_PROTOCOL_ID,
+  DEFAULT_MRD_TIMEPOINTS_BY_PROTOCOL,
+  LAB_GROUPS,
   LAB_FIELDS,
+  LAB_FIELD_BY_KEY,
+  EXTENDED_LAB_KEYS,
   TODO_CATEGORIES,
   MRD_METHODS,
   MRD_METHOD_SHORT,
@@ -9,6 +16,7 @@ import {
   genId,
   nowISO
 } from '../constants.js';
+import { parseLabText } from '../lab-parser.js';
 import {
   todayStr,
   addDays,
@@ -16,15 +24,20 @@ import {
   parseYMD,
   isOpenDate,
   sortStageHistory,
+  getPatientProtocol,
+  resolveStageMeta,
   deriveCurrentStageEntry,
+  getEffectiveCycleConfig,
   resolveSubCycleSchedule,
   getActiveAdmission,
   getAdvanceStagePlan,
   applyAdvanceStage,
   changeCurrentStage,
+  upgradeLrPatientToIhr,
+  isTallEtpPatient,
   syncOpenChemoPlansWithMeasurements,
   parseMrdNumeric,
-  checkHighRiskMrdAlert,
+  checkProtocolMrdClinicalAlert,
   findEvalResultForItem,
   buildStageArchiveSnapshot,
   formatStageSummaryText
@@ -40,14 +53,23 @@ import {
 } from '../ui.js';
 
 function clonePatient(p) {
-  return structuredClone ? structuredClone(p) : JSON.parse(JSON.stringify(p));
+  return typeof structuredClone === 'function' ? structuredClone(p) : JSON.parse(JSON.stringify(p));
 }
 
-function evalIdToReadableName(tp, protocol) {
+function getProtoMapOrSingle(ctx) {
+  return ctx?.protocols && Object.keys(ctx.protocols).length > 0 ? ctx.protocols : ctx?.protocol;
+}
+
+function evalIdToReadableName(tp, protocolsOrSingle, patient = null) {
   if (!tp) return '';
-  for (const st of protocol?.stages || []) {
-    for (const ev of st.evaluations || []) {
-      if (ev.id === tp) return ev.name;
+  const searchProtos = protocolsOrSingle && !protocolsOrSingle.stages
+    ? Object.values(protocolsOrSingle)
+    : [getPatientProtocol(patient, protocolsOrSingle)].filter(Boolean);
+  for (const proto of searchProtos) {
+    for (const st of proto?.stages || []) {
+      for (const ev of st.evaluations || []) {
+        if (ev.id === tp) return ev.name;
+      }
     }
   }
   return tp;
@@ -67,9 +89,9 @@ function readableNameToEvalIdIfUnique(inputText, protocol, evalType) {
   return matches.length === 1 ? matches[0] : inputText;
 }
 
-function inferStageIdForDate(stageHistory, dateStr) {
+function inferStageIdForDate(stageHistory, dateStr, fallbackStageId = 'pvdl') {
   const sorted = sortStageHistory(stageHistory || []);
-  if (sorted.length === 0) return 'pvdl';
+  if (sorted.length === 0) return fallbackStageId;
   if (!parseYMD(dateStr)) return sorted[sorted.length - 1].stageId;
   for (let i = sorted.length - 1; i >= 0; i--) {
     const sh = sorted[i];
@@ -82,7 +104,54 @@ function inferStageIdForDate(stageHistory, dateStr) {
   return sorted[sorted.length - 1].stageId;
 }
 
-// 1. 身高体重记录 新增/编辑（X2：保存时自动触发开放阶段化疗矩阵实时重算）
+function buildPatientStageSelectOptionsHTML(patient, ctx, selectedStageId) {
+  const protoMap = getProtoMapOrSingle(ctx);
+  const patientProto = getPatientProtocol(patient, protoMap);
+  const stageMap = new Map();
+  for (const sh of sortStageHistory(patient.stageHistory || [])) {
+    if (sh?.stageId && !stageMap.has(sh.stageId)) {
+      const meta = resolveStageMeta(sh.stageId, sh.protocolId, patient, protoMap, sh.stageName);
+      const isCross = sh.protocolId && sh.protocolId !== patient.protocolId;
+      stageMap.set(sh.stageId, `${isCross ? '[原低危] ' : ''}${meta?.name || sh.stageId}`);
+    }
+  }
+  for (const st of patientProto?.stages || []) {
+    if (!stageMap.has(st.id)) {
+      stageMap.set(st.id, st.name);
+    }
+  }
+  return [...stageMap.entries()]
+    .map(([sid, sname]) => `<option value="${esc(sid)}" ${selectedStageId === sid ? 'selected' : ''}>${esc(sname)}</option>`)
+    .join('');
+}
+
+export function renderLabExtendedSummaryHTML(lab) {
+  if (!lab) return '';
+  const chips = [];
+  for (const k of EXTENDED_LAB_KEYS) {
+    const v = lab[k];
+    if (v === null || v === undefined || v === '') continue;
+    const fMeta = LAB_FIELD_BY_KEY[k];
+    const chk = checkLabAbnormal(k, v);
+    const cls = chk.level === 'critical'
+      ? 'lab-ext-chip is-crit'
+      : (chk.level === 'warn' ? 'lab-ext-chip is-warn' : 'lab-ext-chip');
+    chips.push(`<span class="${cls}">${esc(fMeta?.short || k)} ${esc(v)}${esc(chk.arrow)}</span>`);
+  }
+  if (Array.isArray(lab.customItems)) {
+    for (const ci of lab.customItems) {
+      if (!ci || !ci.name || ci.value === '' || ci.value == null) continue;
+      const flagStr = ci.flag && ci.flag !== 'N' ? ci.flag : '';
+      const isAbn = flagStr === '↑' || flagStr === '↓' || /H|L|阳|\+/i.test(flagStr);
+      const cls = isAbn ? 'lab-ext-chip is-warn' : 'lab-ext-chip is-custom';
+      chips.push(`<span class="${cls}">${esc(ci.name)} ${esc(ci.value)}${ci.unit ? ` ${esc(ci.unit)}` : ''}${flagStr ? esc(flagStr) : ''}</span>`);
+    }
+  }
+  if (chips.length === 0) return '';
+  return `<div class="lab-ext-chips">${chips.join('')}</div>`;
+}
+
+// 1. 身高体重记录 新增/编辑
 export function openMeasurementModal(patient, idx, ctx) {
   const isEdit = idx !== null && idx !== undefined;
   const item = isEdit ? patient.measurements[idx] : { date: todayStr(), heightCm: '', weightKg: '' };
@@ -128,7 +197,7 @@ export function openMeasurementModal(patient, idx, ctx) {
     else next.measurements.push(rec);
     next.measurements.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
-    const syncRes = syncOpenChemoPlansWithMeasurements(next, ctx.protocol, todayStr());
+    const syncRes = syncOpenChemoPlansWithMeasurements(next, getProtoMapOrSingle(ctx), todayStr());
     next.updatedAt = nowISO();
     if (!(await ctx.savePatient(next))) return;
     closeOverlay();
@@ -148,10 +217,12 @@ export function openMeasurementModal(patient, idx, ctx) {
   });
 }
 
-// 2. 诊断信息编辑（Q1：全部高频字段提供 formOptions 一键点选胶囊 + 保留自定义输入）
+// 2. 诊断信息编辑（自动读取患者所属方案 formOptions）
 export function openDiagnosisModal(patient, ctx) {
+  const patientProto = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
+  const isTall = patient.protocolId === TALL_PROTOCOL_ID;
   const d = patient.diagnosis || {};
-  const fopts = ctx.protocol?.formOptions || {};
+  const fopts = patientProto?.formOptions || {};
   const immOpts = fopts.immunophenotype || ['Common B-ALL', 'Pre-B-ALL', 'Pro-B-ALL', 'Mature B-ALL', 'B-ALL (NOS)'];
   const riskOpts = fopts.riskGroup || [
     { value: 'IR', label: '中危 (IR)' },
@@ -159,7 +230,7 @@ export function openDiagnosisModal(patient, ctx) {
     { value: 'LR', label: '低危 (LR)' }
   ];
   const cnsOpts = fopts.cnsStatus || ['CNS1', 'CNS2', 'CNS3', 'TLP+ (损伤伴幼稚)', 'TLP- (损伤阴性)'];
-  const fusionOpts = fopts.fusionGenes || ['阴性', 'ETV6-RUNX1', 'TCF3-PBX1', 'MLLr / KMT2A', 'Ph-like', 'MEF2D重排', 'ZNF384重排', 'DUX4重排', 'PAX5变异'];
+  const fusionOpts = fopts.fusionGenes || ['阴性', 'ETV6-RUNX1', 'TCF3-PBX1', 'MLLr / KMT2A', 'Ph-like'];
   const karyoOpts = fopts.karyotype || ['正常核型', '高二倍体 (>50)', '低二倍体 (<44)', 't(1;19)', 't(12;21)', '11q23重排', 'iAMP21'];
 
   const renderStringChips = (targetSel, opts, curVal) => `
@@ -192,9 +263,9 @@ export function openDiagnosisModal(patient, ctx) {
       </div>
 
       <div class="form-group">
-        <label class="form-label">融合基因（本方案排除 Ph+ / BCR-ABL1）</label>
+        <label class="form-label">${isTall ? '基因突变 / 融合基因' : '融合基因（B-ALL 2025 排除 Ph+ / BCR-ABL1）'}</label>
         ${renderStringChips('#dg-fusion', fusionOpts, d.fusionGenes || '')}
-        <input id="dg-fusion" class="form-input" type="text" placeholder="点选常见融合基因或输入完整报告" value="${esc(d.fusionGenes || '')}">
+        <input id="dg-fusion" class="form-input" type="text" placeholder="点选常见基因或输入完整报告" value="${esc(d.fusionGenes || '')}">
       </div>
 
       <div class="form-group">
@@ -209,20 +280,26 @@ export function openDiagnosisModal(patient, ctx) {
 
   const save = async (c) => {
     const fusionVal = c.querySelector('#dg-fusion').value.trim();
-    if (/bcr-abl|ph\+/i.test(fusionVal)) {
+    if (!isTall && /bcr-abl|ph\+/i.test(fusionVal)) {
       const err = c.querySelector('#dg-err');
-      err.textContent = '提示：CCCG-I/HR-B-ALL-2025 方案排除 Ph+ (BCR-ABL1) 患儿，请核对融合基因或改填 Ph-like';
+      err.textContent = '提示：CCCG-B-ALL-2025 方案排除 Ph+ (BCR-ABL1) 患儿，请核对融合基因或改填 Ph-like';
       err.style.display = 'block';
       return;
     }
+    const immVal = c.querySelector('#dg-imm').value.trim();
     const next = clonePatient(patient);
     next.diagnosis = {
-      immunophenotype: c.querySelector('#dg-imm').value.trim(),
+      ...next.diagnosis,
+      immunophenotype: immVal,
       riskGroup: c.querySelector('#dg-risk').value.trim(),
       cnsStatus: c.querySelector('#dg-cns').value.trim(),
       fusionGenes: fusionVal,
       karyotype: c.querySelector('#dg-karyo').value.trim()
     };
+    if (isTall && /^(?:ETP|near-ETP)/i.test(immVal)) {
+      next.diagnosis.tSubtype = 'etp';
+      next.protocolOptions = { ...(next.protocolOptions || {}), tSubtype: 'ETP' };
+    }
     next.updatedAt = nowISO();
     if (!(await ctx.savePatient(next))) return;
     closeOverlay();
@@ -264,18 +341,58 @@ export function openDiagnosisModal(patient, ctx) {
   });
 }
 
-// 3. 入组日期与随机信息编辑
+// 3. 入组日期与方案路径配置编辑（自适应三方案：I/HR 随机分组、低危维持2减强配置、T-ALL 分型与 D46 分支）
 export function openTreatmentMetaModal(patient, ctx) {
+  const pid = patient.protocolId || IHR_PROTOCOL_ID;
+  const opts = patient.protocolOptions || {};
   const randVal = patient.randomized === true ? 'true' : (patient.randomized === false ? 'false' : 'null');
   const armVal = patient.arm || '';
 
-  const bodyHTML = `
-    <div id="tm-err" class="form-error" style="display:none"></div>
-    <form id="tm-form" novalidate>
+  let protoSpecificHTML = '';
+  if (pid === LR_PROTOCOL_ID) {
+    const maint2Mode = opts.lrMaint2Mode === 'reduced' ? 'reduced' : 'standard';
+    const didBlina2 = opts.lrDidSecondBlina === false ? 'false' : 'true';
+    protoSpecificHTML = `
       <div class="form-group">
-        <label class="form-label">入组日期<span class="req">*</span></label>
-        <input id="tm-enroll" class="form-input" type="date" value="${esc(patient.enrollDate || '')}" required>
+        <label class="form-label">第 2 次 Blina-14 计划</label>
+        <select id="tm-lr-blina2" class="form-select">
+          <option value="true" ${didBlina2 === 'true' ? 'selected' : ''}>开展 / 计划开展第 2 次 Blina-14</option>
+          <option value="false" ${didBlina2 === 'false' ? 'selected' : ''}>不开展第 2 次 Blina-14（后续不可省略再诱导2）</option>
+        </select>
       </div>
+      <div class="form-group">
+        <label class="form-label">维持治疗 2 疗程模式</label>
+        <select id="tm-lr-m2mode" class="form-select">
+          <option value="standard" ${maint2Mode === 'standard' ? 'selected' : ''}>标准维持 2（9 周期 = 72 周）</option>
+          <option value="reduced" ${maint2Mode === 'reduced' ? 'selected' : ''}>减强维持 2（4 周期 = 32 周 · FCM19&lt;0.01%且NGS46&lt;10⁻⁶）</option>
+        </select>
+      </div>
+    `;
+  } else if (pid === TALL_PROTOCOL_ID) {
+    const isEtp = isTallEtpPatient(patient);
+    const d46Br = opts.tNonEtpD46Branch || '';
+    protoSpecificHTML = `
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label">T-ALL 免疫分型主线</label>
+          <select id="tm-t-sub" class="form-select">
+            <option value="ETP" ${isEtp ? 'selected' : ''}>ETP / near-ETP 主线</option>
+            <option value="non-ETP" ${!isEtp ? 'selected' : ''}>non-ETP 主线</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">non-ETP D46 分流</label>
+          <select id="tm-t-d46" class="form-select">
+            <option value="" ${!d46Br ? 'selected' : ''}>未到分流点 / ETP不适用</option>
+            <option value="das" ${d46Br === 'das' ? 'selected' : ''}>D46&lt;0.01%：CAT+达沙替尼</option>
+            <option value="hht_a" ${d46Br === 'hht_a' ? 'selected' : ''}>D46≥0.01%：HHT A组 (1mg)</option>
+            <option value="hht_b" ${d46Br === 'hht_b' ? 'selected' : ''}>D46≥0.01%：HHT B组 (2mg)</option>
+          </select>
+        </div>
+      </div>
+    `;
+  } else {
+    protoSpecificHTML = `
       <div class="form-row-2">
         <div class="form-group">
           <label class="form-label">是否随机</label>
@@ -294,6 +411,17 @@ export function openTreatmentMetaModal(patient, ctx) {
           </select>
         </div>
       </div>
+    `;
+  }
+
+  const bodyHTML = `
+    <div id="tm-err" class="form-error" style="display:none"></div>
+    <form id="tm-form" novalidate>
+      <div class="form-group">
+        <label class="form-label">入组日期<span class="req">*</span></label>
+        <input id="tm-enroll" class="form-input" type="date" value="${esc(patient.enrollDate || '')}" required>
+      </div>
+      ${protoSpecificHTML}
       <button type="submit" class="btn btn-primary" style="width:100%">保存修改</button>
     </form>
   `;
@@ -311,27 +439,234 @@ export function openTreatmentMetaModal(patient, ctx) {
       err.style.display = 'block';
       return;
     }
-    const rSel = c.querySelector('#tm-rand').value;
-    const armSel = c.querySelector('#tm-arm').value;
-    const randomized = rSel === 'true' ? true : (rSel === 'false' ? false : null);
-    const arm = randomized === true && (armSel === 'A' || armSel === 'B') ? armSel : null;
 
     const next = clonePatient(patient);
     next.enrollDate = enrollDate;
-    next.randomized = randomized;
-    next.arm = arm;
+    next.protocolOptions = { ...(next.protocolOptions || {}) };
+    next.diagnosis = { ...(next.diagnosis || {}) };
+
+    if (pid === LR_PROTOCOL_ID) {
+      next.protocolOptions.lrDidSecondBlina = c.querySelector('#tm-lr-blina2').value === 'true';
+      next.protocolOptions.lrMaint2Mode = c.querySelector('#tm-lr-m2mode').value === 'reduced' ? 'reduced' : 'standard';
+      if (!next.protocolOptions.lrDidSecondBlina) {
+        next.protocolOptions.lrOmitReind2 = false;
+      }
+    } else if (pid === TALL_PROTOCOL_ID) {
+      const tSub = c.querySelector('#tm-t-sub').value;
+      const d46 = c.querySelector('#tm-t-d46').value || null;
+      next.protocolOptions.tSubtype = tSub;
+      next.diagnosis.tSubtype = tSub === 'ETP' ? 'etp' : 'non_etp';
+      next.protocolOptions.tNonEtpD46Branch = tSub === 'ETP' ? null : d46;
+      if (tSub === 'ETP' || d46 === 'das' || !d46) {
+        next.randomized = d46 ? false : null;
+        next.arm = null;
+      } else {
+        next.randomized = true;
+        next.arm = d46 === 'hht_a' ? 'A' : 'B';
+      }
+    } else {
+      const rSel = c.querySelector('#tm-rand').value;
+      const armSel = c.querySelector('#tm-arm').value;
+      const randomized = rSel === 'true' ? true : (rSel === 'false' ? false : null);
+      const arm = randomized === true && (armSel === 'A' || armSel === 'B') ? armSel : null;
+      next.randomized = randomized;
+      next.arm = arm;
+    }
+
     next.updatedAt = nowISO();
     if (!(await ctx.savePatient(next))) return;
     closeOverlay();
-    showToast('已更新入组与分组信息');
+    showToast('已更新入组与路径配置');
   };
 
   openSheet({
-    title: '编辑治疗分组信息',
+    title: '编辑入组与方案路径配置',
     bodyHTML,
     rightActionText: '保存',
     onRightAction: save,
     onMount: (c) => c.querySelector('#tm-form')?.addEventListener('submit', (e) => { e.preventDefault(); save(c); })
+  });
+}
+
+// 3b. 低危 B-ALL → 中高危 B-ALL 方案升级专属弹窗（M4：严禁在非低危患者上触发）
+export function openLrUpgradeModal(patient, ctx, triggerAlert = null) {
+  if (!patient || patient.protocolId !== LR_PROTOCOL_ID) {
+    showToast('仅低危 B-ALL 方案患者支持升级转入中高危方案');
+    return;
+  }
+  const ihrProto = ctx.protocols?.[IHR_PROTOCOL_ID];
+  const lrProto = ctx.protocols?.[LR_PROTOCOL_ID] || ctx.protocol;
+  if (!ihrProto) {
+    showToast('未加载中高危 B-ALL 方案配置');
+    return;
+  }
+
+  const today = todayStr();
+  const curEntry = deriveCurrentStageEntry(patient);
+  const curStageName = lrProto?.stagesById?.[curEntry?.stageId]?.name || curEntry?.stageId || '当前低危阶段';
+
+  // 根据当前所处低危阶段或触发的 MRD 自动推荐默认升级路径
+  let initPathway = triggerAlert?.pathwayKey || 'd60';
+  if (!triggerAlert) {
+    if (curEntry?.stageId === 'lr_vdlp') initPathway = 'd19';
+    else if (curEntry?.stageId === 'lr_cat') initPathway = 'd46';
+    else if (curEntry?.stageId === 'lr_blina14_1') initPathway = 'd60';
+    else initPathway = 'custom';
+  }
+
+  const PATHWAY_CONFIGS = {
+    d19: {
+      label: '路径 1：诱导中升级（D19 MRD ≥ 1% / 低危排除基因）',
+      defaultReason: '诱导中 D19 MRD ≥ 1%（或检出低危排除融合基因），按方案 4.2.3 / 5.4 转入 I/HR-B-ALL 方案',
+      defaultTarget: 'cat_ind',
+      choices: ['cat_ind', 'minicvd', 'pvdl']
+    },
+    d46: {
+      label: '路径 2：诱导末升级（D46 MRD ≥ 0.01%）',
+      defaultReason: '诱导末 D46 MRD ≥ 0.01%，按方案 5.4 转入 I/HR-B-ALL 巩固治疗',
+      defaultTarget: 'a_blina28',
+      choices: ['a_blina28', 'b_blina14_1', 'cat_early']
+    },
+    d60: {
+      label: '路径 3：Blina-14 后升级（D60 MRD ≥ 0.01% → 转 I/HR B 组）',
+      defaultReason: 'D60（Blina-14 后）MRD ≥ 0.01%，按方案 5.4 转入 I/HR-2025 B 组（5 g/m²×3 HD-MTX + Blina-14）',
+      defaultTarget: 'b_hdmtx1',
+      choices: ['b_hdmtx1']
+    },
+    custom: {
+      label: '路径 4：临床个体化指定衔接阶段',
+      defaultReason: '临床评估需升级转入 CCCG-I/HR-B-ALL-2025 方案强化治疗',
+      defaultTarget: 'b_hdmtx1',
+      choices: ihrProto.stages.map((s) => s.id)
+    }
+  };
+
+  const defaultDate = curEntry?.startDate && curEntry.startDate > today ? curEntry.startDate : today;
+  const initReason = triggerAlert?.reasonText || PATHWAY_CONFIGS[initPathway].defaultReason;
+  const initTarget = triggerAlert?.defaultTargetStageId || PATHWAY_CONFIGS[initPathway].defaultTarget;
+
+  const bodyHTML = `
+    <div id="upg-err" class="form-error" style="display:none"></div>
+    <form id="upg-form" novalidate>
+      <div class="lr-upgrade-banner" style="margin-bottom:10px">
+        <div style="font-size:13px;font-weight:750;color:var(--amber);margin-bottom:3px">
+          ${triggerAlert ? `⚠️ ${esc(triggerAlert.title)}` : `低危 B-ALL → 中高危 B-ALL 方案升级向导`}
+        </div>
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.45">
+          当前低危阶段：<strong>${esc(curStageName)}</strong>（开始于 ${esc(curEntry?.startDate || '—')}）。<br>
+          升级后将自动闭合当前低危阶段、固化既有低危阶段档案快照（保留 100% 笔记、化验、MRD 与化疗矩阵），无缝切换至 <strong>CCCG-I/HR-B-ALL-2025</strong> 并生成新阶段化疗矩阵。
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">选择临床升级路径<span class="req">*</span></label>
+        <select id="upg-pathway" class="form-select">
+          ${Object.entries(PATHWAY_CONFIGS).map(([k, cfg]) => `
+            <option value="${k}" ${initPathway === k ? 'selected' : ''}>${esc(cfg.label)}</option>
+          `).join('')}
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">衔接中高危 B-ALL 目标阶段<span class="req">*</span></label>
+        <select id="upg-target-stage" class="form-select"></select>
+      </div>
+
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label">升级转入日期<span class="req">*</span></label>
+          <input id="upg-date" class="form-input" type="date" min="${esc(curEntry?.startDate || '')}" value="${esc(defaultDate)}" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">升级后危险度</label>
+          <select id="upg-risk" class="form-select">
+            <option value="IR" selected>中危 (IR)</option>
+            <option value="HR">高危 (HR)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">升级原因与临床依据<span class="req">*</span></label>
+        <textarea id="upg-reason" class="form-textarea" rows="3" placeholder="如 D60（Blina-14 后）MRD = 0.04% ≥ 0.01%，按方案 5.4 转入 I/HR B 组" required>${esc(initReason)}</textarea>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%">确认升级转入中高危 B-ALL 方案</button>
+    </form>
+  `;
+
+  let reasonTouched = false;
+
+  const populateTargetOptions = (c, chosenTargetOverride = null) => {
+    const pw = c.querySelector('#upg-pathway').value || 'd60';
+    const cfg = PATHWAY_CONFIGS[pw] || PATHWAY_CONFIGS.custom;
+    const targetSel = c.querySelector('#upg-target-stage');
+    const desired = chosenTargetOverride || cfg.defaultTarget;
+    targetSel.innerHTML = cfg.choices
+      .map((sid) => {
+        const st = ihrProto.stagesById[sid];
+        if (!st) return '';
+        let prefix = '';
+        if (sid.startsWith('a_')) prefix = '[随机A组] ';
+        else if (sid.startsWith('b_')) prefix = '[随机B组] ';
+        else if (sid === 'minicvd' || sid === 'cat_early' || sid.startsWith('nr_')) prefix = '[非随机] ';
+        return `<option value="${esc(sid)}" ${sid === desired ? 'selected' : ''}>${esc(prefix + st.name)}（${st.durationDays}天）</option>`;
+      })
+      .join('');
+
+    const reasonEl = c.querySelector('#upg-reason');
+    if (reasonEl && !reasonTouched && !triggerAlert) {
+      reasonEl.value = cfg.defaultReason;
+    }
+  };
+
+  const save = async (c) => {
+    const err = c.querySelector('#upg-err');
+    try {
+      const targetStageId = c.querySelector('#upg-target-stage').value;
+      const upgradeDate = c.querySelector('#upg-date').value;
+      const riskGroup = c.querySelector('#upg-risk').value;
+      const reason = c.querySelector('#upg-reason').value.trim();
+
+      const upgraded = upgradeLrPatientToIhr(
+        patient,
+        {
+          upgradeDate,
+          reason,
+          triggerMrdId: triggerAlert?.mrdRecord?.id || null,
+          targetStageId,
+          riskGroup
+        },
+        ctx.protocols,
+        today
+      );
+
+      if (ctx.uiState) ctx.uiState.chemoSel = null;
+      if (!(await ctx.savePatient(upgraded))) return;
+      await ctx.setActiveProtocol?.(IHR_PROTOCOL_ID);
+      closeOverlay();
+      const targetName = ihrProto.stagesById[targetStageId]?.name || targetStageId;
+      showToast(`已将 ${patient.initials} 升级转入中高危 B-ALL（${targetName}）`, 3200);
+    } catch (e) {
+      err.textContent = e.message || '方案升级失败';
+      err.style.display = 'block';
+    }
+  };
+
+  openSheet({
+    title: '转入中高危 B-ALL 方案',
+    bodyHTML,
+    rightActionText: '确认升级',
+    onRightAction: save,
+    onMount: (c) => {
+      populateTargetOptions(c, initTarget);
+      c.querySelector('#upg-reason')?.addEventListener('input', () => { reasonTouched = true; });
+      c.querySelector('#upg-pathway')?.addEventListener('change', () => populateTargetOptions(c));
+      c.querySelector('#upg-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        save(c);
+      });
+    }
   });
 }
 
@@ -520,9 +855,9 @@ export function openAdmissionModal(patient, admId, ctx, mode = 'full') {
   });
 }
 
-// 5. 推进至下一阶段（21 阶段决策规则）
+// 5. 推进至下一阶段（支持三方案全部决策规则：I/HR 随机与分组、低危可选第2次Blina14/再诱导2、T-ALL non-ETP D46 三分流）
 export function openAdvanceStageModal(patient, ctx) {
-  const { protocol } = ctx;
+  const protocol = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
   const plan = getAdvanceStagePlan(patient, protocol);
   if (!plan.canAdvance) {
     showToast(plan.reason || '当前无法推进阶段');
@@ -566,6 +901,18 @@ export function openAdvanceStageModal(patient, ctx) {
         </select>
       </div>
     `;
+  } else if (plan.mode === 'decision_choice') {
+    decisionFieldsHTML = `
+      <div class="form-group">
+        <label class="form-label">${esc(plan.decisionTitle || '选择下一阶段路径')}<span class="req">*</span></label>
+        ${plan.decisionHint ? `<div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;line-height:1.4">${esc(plan.decisionHint)}</div>` : ''}
+        <select id="adv-choice-stage" class="form-select" required>
+          ${(plan.choices || []).map((ch) => `
+            <option value="${esc(ch.stageId)}" ${ch.stageId === plan.presetNextStageId ? 'selected' : ''}>${esc(ch.label)}</option>
+          `).join('')}
+        </select>
+      </div>
+    `;
   } else if (plan.mode === 'linear') {
     decisionFieldsHTML = `
       <div class="form-group">
@@ -578,7 +925,7 @@ export function openAdvanceStageModal(patient, ctx) {
   } else if (plan.mode === 'finish_maint2') {
     decisionFieldsHTML = `
       <div style="padding:10px 12px;border-radius:9px;background:var(--green-soft);color:var(--green);font-size:13.5px;margin-bottom:12px">
-        <strong>维持治疗2已完成！</strong><br>
+        <strong>${esc(plan.currentStage.name)}已完成！</strong><br>
         确认后将闭合本阶段及未出院住院记录，并将患者移入「患者 → 已结疗」列表。
       </div>
     `;
@@ -616,6 +963,7 @@ export function openAdvanceStageModal(patient, ctx) {
       const nextStartDate = c.querySelector('#adv-next-start')?.value;
       let randomized = patient.randomized;
       let arm = patient.arm;
+      let chosenNextStageId = null;
 
       if (plan.mode === 'decision_randomize') {
         const sel = c.querySelector('#adv-rand').value;
@@ -626,13 +974,16 @@ export function openAdvanceStageModal(patient, ctx) {
         arm = randomized ? (c.querySelector('#adv-arm').value || null) : null;
       } else if (plan.mode === 'decision_arm') {
         arm = c.querySelector('#adv-arm-req').value;
+      } else if (plan.mode === 'decision_choice') {
+        chosenNextStageId = c.querySelector('#adv-choice-stage').value;
       }
 
       const updated = applyAdvanceStage(
         patient,
-        { endDate, nextStartDate, randomized, arm, archiveNow: true },
+        { endDate, nextStartDate, randomized, arm, chosenNextStageId, archiveNow: true },
         protocol
       );
+      if (ctx.uiState) ctx.uiState.chemoSel = null;
       if (!(await ctx.savePatient(updated))) return;
       closeOverlay();
       showToast(plan.mode === 'finish_maint2' ? '已完成疗程并结疗归档' : '已推进至下一阶段并生成执行矩阵');
@@ -643,7 +994,7 @@ export function openAdvanceStageModal(patient, ctx) {
   };
 
   openSheet({
-    title: plan.mode === 'finish_maint2' ? '完成维持2并结疗归档' : '推进治疗阶段',
+    title: plan.mode === 'finish_maint2' ? '完成疗程并结疗归档' : '推进治疗阶段',
     bodyHTML,
     rightActionText: '确认',
     onRightAction: save,
@@ -671,25 +1022,57 @@ export function openAdvanceStageModal(patient, ctx) {
   });
 }
 
-// 5b. 更改当前阶段与进度（T1：直接更正录错阶段/分支/周次/周期，不留错误闭合历史阶段）
+// 5b. 更改当前阶段与进度（支持全部三方案所有阶段及周次/周期换算）
 export function openChangeStageModal(patient, ctx) {
   const today = todayStr();
-  const curEntry = deriveCurrentStageEntry(patient) || sortStageHistory(patient.stageHistory || []).slice(-1)[0] || { stageId: 'pvdl', startDate: today };
-  const stages = ctx.protocol?.stages || [];
+  const protocol = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
+  const pid = patient.protocolId || protocol?.id || IHR_PROTOCOL_ID;
+  const stages = protocol?.stages || [];
+  const curEntry = deriveCurrentStageEntry(patient)
+    || sortStageHistory(patient.stageHistory || []).slice(-1)[0]
+    || { stageId: stages[0]?.id || 'pvdl', startDate: today };
 
   const curBranchDefault = patient.randomized === false
     ? 'nonrandom'
     : (patient.arm === 'B' ? 'B' : 'A');
 
+  const curTLineDefault = isTallEtpPatient(patient)
+    ? 't_etp'
+    : (patient.protocolOptions?.tNonEtpD46Branch === 'hht_a'
+        ? 't_nonetp_hht_a'
+        : (patient.protocolOptions?.tNonEtpD46Branch === 'hht_b' ? 't_nonetp_hht_b' : 't_nonetp_das'));
+
   const buildWeekOpts = (sid) => {
-    const weeks = ctx.protocol?.stagesById?.[sid]?.weeks || [];
-    return weeks.map((w) => `<option value="${esc(w.week)}">第 ${esc(w.week)} 周（${esc(w.title || `W${w.week}`)}）</option>`).join('');
+    const st = protocol?.stagesById?.[sid];
+    if (!st) return '';
+    if (Array.isArray(st.weeks) && st.weeks.length > 0) {
+      return st.weeks.map((w) => `<option value="${esc(w.week)}">第 ${esc(w.week)} 周（${esc(w.title || `W${w.week}`)}）</option>`).join('');
+    }
+    if (Array.isArray(st.weekRange) && st.weekRange.length === 2) {
+      const [wMin, wMax] = st.weekRange.map(Number);
+      const out = [];
+      for (let w = wMin; w <= wMax; w++) {
+        const sc = (st.subCycles || []).find((c) => w >= Number(c.weekStart) && w <= Number(c.weekEnd));
+        const tag = sc?.label || sc?.drugTag || sc?.drug || `W${w}`;
+        out.push(`<option value="${w}">第 ${w} 周（${esc(tag)}）</option>`);
+      }
+      return out.join('');
+    }
+    return '';
   };
 
   const buildCycleOpts = (sid) => {
-    const total = Number(ctx.protocol?.stagesById?.[sid]?.cycleConfig?.totalCycles) || (sid === 'maint1' ? 5 : 8);
-    return Array.from({ length: total }, (_, i) => i + 1)
-      .map((n) => `<option value="${n}">第 ${n} / ${total} 周期${sid === 'maint2' && n === 8 ? '（42天·无IV）' : ''}</option>`)
+    const st = protocol?.stagesById?.[sid];
+    if (!st?.cycleConfig) return '';
+    const eff = getEffectiveCycleConfig(st, patient);
+    return Array.from({ length: eff.totalCycles }, (_, i) => i + 1)
+      .map((n) => {
+        let extra = '';
+        if (sid === 'maint2' && n === 8) extra = '（42天·无IV）';
+        else if (sid === 't_maint2') extra = n <= 5 ? '（8周·含IV）' : '（7周·纯口服）';
+        else if (eff.isReducedLrMaint2) extra = '（减强模式）';
+        return `<option value="${n}">第 ${n} / ${eff.totalCycles} 周期${extra}</option>`;
+      })
       .join('');
   };
 
@@ -697,22 +1080,32 @@ export function openChangeStageModal(patient, ctx) {
     <div id="cs-err" class="form-error" style="display:none"></div>
     <form id="cs-form" novalidate>
       <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px;line-height:1.4">
-        用于<strong>直接更正</strong>当前所处阶段、所属分支或具体周次/周期（不会把原阶段记为已完成历史；若为正常完成本阶段进入下一程，请用「推进至下一阶段」）。
+        用于<strong>直接更正</strong>当前所处阶段、所属分支或具体周次/周期（不会把原阶段记为已完成历史；正常进入下一程请用「推进至下一阶段」）。
       </div>
 
       <div class="form-group">
-        <label class="form-label">目标治疗阶段（全部 21 阶段）<span class="req">*</span></label>
+        <label class="form-label">目标治疗阶段（${esc(protocol?.shortName || '')} · 共 ${stages.length} 阶段）<span class="req">*</span></label>
         <select id="cs-stage" class="form-select">
           ${stages.map((s) => `<option value="${esc(s.id)}" ${s.id === curEntry.stageId ? 'selected' : ''}>${esc(s.name)}（标准 ${s.durationDays}d）</option>`).join('')}
         </select>
       </div>
 
       <div class="form-group" id="cs-shared-wrap" style="display:none">
-        <label class="form-label">所属分支路线<span class="req">*</span></label>
+        <label class="form-label">前序所属分支路线<span class="req">*</span></label>
         <select id="cs-shared-branch" class="form-select">
           <option value="A" ${curBranchDefault === 'A' ? 'selected' : ''}>随机 A 组（Blina28 + HD-MTX×3）</option>
           <option value="B" ${curBranchDefault === 'B' ? 'selected' : ''}>随机 B 组（Blina14 + HD-MTX×3 + Blina14）</option>
           <option value="nonrandom" ${curBranchDefault === 'nonrandom' ? 'selected' : ''}>非随机分支（mini-CVD+VEN + CAT + HD-MTX×4）</option>
+        </select>
+      </div>
+
+      <div class="form-group" id="cs-tline-wrap" style="display:none">
+        <label class="form-label">T-ALL 所属主线与支线<span class="req">*</span></label>
+        <select id="cs-tline" class="form-select">
+          <option value="t_etp" ${curTLineDefault === 't_etp' ? 'selected' : ''}>ETP / near-ETP 主线（无达沙替尼）</option>
+          <option value="t_nonetp_das" ${curTLineDefault === 't_nonetp_das' ? 'selected' : ''}>non-ETP · D46&lt;0.01%（联用达沙替尼）</option>
+          <option value="t_nonetp_hht_a" ${curTLineDefault === 't_nonetp_hht_a' ? 'selected' : ''}>non-ETP · HHT 随机 A 组 (1 mg/m²)</option>
+          <option value="t_nonetp_hht_b" ${curTLineDefault === 't_nonetp_hht_b' ? 'selected' : ''}>non-ETP · HHT 随机 B 组 (2 mg/m²)</option>
         </select>
       </div>
 
@@ -746,7 +1139,9 @@ export function openChangeStageModal(patient, ctx) {
 
   const syncVisibility = (c) => {
     const sid = c.querySelector('#cs-stage').value;
+    const st = protocol?.stagesById?.[sid];
     const sharedWrap = c.querySelector('#cs-shared-wrap');
+    const tlineWrap = c.querySelector('#cs-tline-wrap');
     const catWrap = c.querySelector('#cs-cat-wrap');
     const weekWrap = c.querySelector('#cs-week-wrap');
     const weekSel = c.querySelector('#cs-week');
@@ -754,10 +1149,18 @@ export function openChangeStageModal(patient, ctx) {
     const cycleSel = c.querySelector('#cs-cycle');
     const dateLbl = c.querySelector('#cs-date-label');
 
-    sharedWrap.style.display = ['interim', 'reind', 'maint1', 'maint2'].includes(sid) ? '' : 'none';
-    catWrap.style.display = sid === 'cat_ind' ? '' : 'none';
+    sharedWrap.style.display = pid === IHR_PROTOCOL_ID && ['interim', 'reind', 'maint1', 'maint2'].includes(sid) ? '' : 'none';
+    const showTLine = pid === TALL_PROTOCOL_ID && (
+      sid === 't_maint1' || sid === 't_maint2' ||
+      sid.startsWith('t_nonetp_hdmtx') || sid === 't_nonetp_interim' || sid === 't_nonetp_reind'
+    );
+    tlineWrap.style.display = showTLine ? '' : 'none';
+    catWrap.style.display = pid === IHR_PROTOCOL_ID && sid === 'cat_ind' ? '' : 'none';
 
-    if (sid === 'interim' || sid === 'reind') {
+    const hasWeeks = Boolean(st && Array.isArray(st.weekRange) && st.weekRange.length === 2);
+    const hasCycles = Boolean(st && st.cycleConfig);
+
+    if (hasWeeks) {
       weekWrap.style.display = '';
       cycleWrap.style.display = 'none';
       if (weekSel.dataset.forStage !== sid) {
@@ -765,7 +1168,7 @@ export function openChangeStageModal(patient, ctx) {
         weekSel.dataset.forStage = sid;
       }
       dateLbl.innerHTML = `所选周（W${weekSel.value}）开始日期<span class="req">*</span>`;
-    } else if (sid === 'maint1' || sid === 'maint2') {
+    } else if (hasCycles) {
       weekWrap.style.display = 'none';
       cycleWrap.style.display = '';
       if (cycleSel.dataset.forStage !== sid) {
@@ -784,11 +1187,15 @@ export function openChangeStageModal(patient, ctx) {
     const err = c.querySelector('#cs-err');
     try {
       const stageId = c.querySelector('#cs-stage').value;
+      const st = protocol?.stagesById?.[stageId];
       const inputDate = c.querySelector('#cs-date').value;
       const sharedBranch = c.querySelector('#cs-shared-branch').value;
+      const tLine = c.querySelector('#cs-tline')?.value || null;
       const catArm = c.querySelector('#cs-cat-arm').value || null;
-      const weekNum = (stageId === 'interim' || stageId === 'reind') ? Number(c.querySelector('#cs-week').value) : null;
-      const cycleIndex = (stageId === 'maint1' || stageId === 'maint2') ? Number(c.querySelector('#cs-cycle').value) : null;
+      const hasWeeks = Boolean(st && Array.isArray(st.weekRange) && st.weekRange.length === 2);
+      const hasCycles = Boolean(st && st.cycleConfig);
+      const weekNum = hasWeeks ? Number(c.querySelector('#cs-week').value) : null;
+      const cycleIndex = hasCycles ? Number(c.querySelector('#cs-cycle').value) : null;
 
       const updated = changeCurrentStage(
         patient,
@@ -798,17 +1205,18 @@ export function openChangeStageModal(patient, ctx) {
           weekNum,
           cycleIndex,
           sharedBranch,
+          tLine,
           catArm,
           pvdlClearBranch: stageId === 'pvdl',
           rebuildChemoPlan: true
         },
-        ctx.protocol,
+        protocol,
         today
       );
       if (ctx.uiState) ctx.uiState.chemoSel = null;
       if (!(await ctx.savePatient(updated))) return;
       closeOverlay();
-      const stName = ctx.protocol.stagesById[stageId]?.name || stageId;
+      const stName = protocol?.stagesById?.[stageId]?.name || stageId;
       showToast(`已切换当前阶段为「${stName}」并同步执行矩阵`);
     } catch (e) {
       err.textContent = e.message || '阶段切换失败';
@@ -831,14 +1239,15 @@ export function openChangeStageModal(patient, ctx) {
   });
 }
 
-// 5c. 按日阶段笔记 新增/编辑（T2：stageHistory[].stageNotes）
+// 5c. 按日阶段笔记 新增/编辑
 export function openStageNoteModal(patient, historyIdx, noteId, ctx) {
   const sortedSh = sortStageHistory(patient.stageHistory || []);
   const targetSh = sortedSh[historyIdx];
   if (!targetSh) return;
 
   const existing = noteId ? (targetSh.stageNotes || []).find((n) => n.id === noteId) : null;
-  const stName = ctx.protocol?.stagesById?.[targetSh.stageId]?.name || targetSh.stageId;
+  const stMeta = resolveStageMeta(targetSh.stageId, targetSh.protocolId, patient, getProtoMapOrSingle(ctx), targetSh.stageName);
+  const stName = stMeta?.name || targetSh.stageId;
   const today = todayStr();
   const defaultDate = existing?.date || (isOpenDate(targetSh.endDate) ? today : (targetSh.endDate || targetSh.startDate || today));
 
@@ -901,12 +1310,13 @@ export function openStageNoteModal(patient, historyIdx, noteId, ctx) {
   });
 }
 
-// 5d. 本阶段评估点「录入结果 / 修改结果」闭环（T4 + Q2 + Q3）
+// 5d. 本阶段评估点「录入结果 / 修改结果」闭环（支持低危升级实时提示与三方案 MRD 提示）
 export function openEvalResultModal(patient, stageEntry, evalItem, ctx) {
   if (!patient || !stageEntry || !evalItem) return;
   const today = todayStr();
+  const protocol = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
   const stageId = stageEntry.stageId;
-  const stageDef = ctx.protocol?.stagesById?.[stageId] || null;
+  const stageDef = protocol?.stagesById?.[stageId] || null;
   const cycleKey = evalItem.cycleKey || null;
   const existing = findEvalResultForItem(patient, stageId, evalItem, cycleKey);
 
@@ -1005,7 +1415,7 @@ export function openEvalResultModal(patient, stageEntry, evalItem, ctx) {
         <input id="er-csf-inp" class="form-input" type="text" value="${esc(det.csfStatus || '阴性')}" required>
       </div>
       <div id="er-csf-alert" class="danger-alert-strip" style="display:none;margin-bottom:10px">
-        <strong>⚠ 方案 5.1.1 / 5.6 鞘注强化提示：</strong>CNS2、CNS3 或 TLP+（损伤性腰穿伴幼稚细胞）患儿，须在 PVDL 诱导 D9、D16 增加三联鞘注直至脑脊液连续两次阴性！
+        <strong>⚠ 鞘注强化提示：</strong>CNS2、CNS3 或 TLP+（损伤性腰穿伴幼稚细胞）患儿，须在诱导期增加三联鞘注频次直至脑脊液连续两次阴性！
       </div>
     `;
   } else {
@@ -1065,7 +1475,10 @@ export function openEvalResultModal(patient, stageEntry, evalItem, ctx) {
       const mfcStr = buildPctStr(c.querySelector('#er-mfc-lt')?.classList.contains('active'), c.querySelector('#er-mfc-num')?.value);
       const ngsStr = buildPctStr(c.querySelector('#er-ngs-lt')?.classList.contains('active'), c.querySelector('#er-ngs-num')?.value);
       const ctxKey = `${stageId} ${evalItem.id} ${evalItem.name}`;
-      const msg = (mfcStr && checkHighRiskMrdAlert(ctxKey, mfcStr)) || (ngsStr && checkHighRiskMrdAlert(ctxKey, ngsStr)) || null;
+      const pid = patient.protocolId || IHR_PROTOCOL_ID;
+      const msg = (mfcStr && checkProtocolMrdClinicalAlert(pid, ctxKey, mfcStr))
+        || (ngsStr && checkProtocolMrdClinicalAlert(pid, ctxKey, ngsStr))
+        || null;
       const box = c.querySelector('#er-hr-alert');
       if (box) {
         box.style.display = msg ? 'block' : 'none';
@@ -1173,7 +1586,6 @@ export function openEvalResultModal(patient, stageEntry, evalItem, ctx) {
     if (existingIdx !== -1) next.evalResults[existingIdx] = erRecord;
     else next.evalResults.push(erRecord);
 
-    // 同步 mrd / bmAssessments（按 evalResultId 幂等去重，绝不产生重复记录）
     next.mrd = next.mrd.filter((m) => m.evalResultId !== erId);
     next.bmAssessments = next.bmAssessments.filter((b) => b.evalResultId !== erId);
 
@@ -1206,7 +1618,6 @@ export function openEvalResultModal(patient, stageEntry, evalItem, ctx) {
           note: note || `${evalItem.name} Ig/TCR NGS MRD`
         });
       }
-      // 若同步录入了骨髓形态学 M1/M2/M3，同时联动完成同阶段同天配对的 BM 评估点（如 pvdl_d19_bm）
       if (details.bmResult && stageDef) {
         const siblingBmEval = (stageDef.evaluations || []).find(
           (ev) => ev.type === 'BM' && Number(ev.dayOffset) === Number(evalItem.dayOffset)
@@ -1381,9 +1792,9 @@ export function openEvalResultModal(patient, stageEntry, evalItem, ctx) {
   });
 }
 
-// 5e. 已完成阶段（及任意阶段）完整打包档案查阅弹窗（T2 + 一键复制阶段小结）
+// 5e. 已完成阶段（含跨方案低危升级前历史阶段）完整打包档案查阅弹窗
 export function openStageArchiveModal(patient, historyIdx, ctx) {
-  const snapshot = buildStageArchiveSnapshot(patient, ctx.protocol, historyIdx, todayStr());
+  const snapshot = buildStageArchiveSnapshot(patient, getProtoMapOrSingle(ctx), historyIdx, todayStr());
   if (!snapshot) return;
 
   const spanText = snapshot.isOpen
@@ -1490,10 +1901,14 @@ export function openStageArchiveModal(patient, historyIdx, ctx) {
       }).join('')
     : '<div style="font-size:12px;color:var(--text-tertiary)">本阶段平稳，无并发症记录</div>';
 
+  const protoTagHTML = snapshot.protocolShortName
+    ? `<span class="badge badge-outpatient" style="margin-left:6px">${esc(snapshot.protocolShortName)}</span>`
+    : '';
+
   const bodyHTML = `
     <div style="background:var(--accent-soft);border-radius:10px;padding:10px 12px;margin-bottom:12px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <div style="font-size:15px;font-weight:750;color:var(--accent)">${esc(snapshot.stageName)}</div>
+        <div style="font-size:15px;font-weight:750;color:var(--accent)">${esc(snapshot.stageName)}${protoTagHTML}</div>
         <button type="button" class="btn btn-primary btn-xs" id="arch-copy-summary-btn">📋 复制阶段小结</button>
       </div>
       <div style="font-size:12px;color:var(--text-secondary);margin-top:4px">${esc(spanText)}</div>
@@ -1553,8 +1968,10 @@ export function openStageArchiveModal(patient, historyIdx, ctx) {
   });
 }
 
-// 6. MRD 记录 新增/编辑（Q2–Q3：流式 MFC / NGS 区分 + <0.01%/<0.0001% 快捷胶囊 + 固定 % 后缀 + 方案 4.2 高危实时提示）
+// 6. MRD 记录 新增/编辑（v5.0 C4：按患者所属方案提供 mrdTimepoints 一键快捷时点胶囊 + 自由输入 + 三方案临床实时预警）
 export function openMrdModal(patient, recId, ctx) {
+  const protocol = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
+  const pid = patient.protocolId || protocol?.id || IHR_PROTOCOL_ID;
   const existing = (patient.mrd || []).find((m) => m.id === recId);
   const rec = existing || {
     date: todayStr(),
@@ -1566,11 +1983,15 @@ export function openMrdModal(patient, recId, ctx) {
     evalResultId: null,
     note: ''
   };
-  const displayTp = evalIdToReadableName(rec.timepoint, ctx.protocol);
+  const displayTp = evalIdToReadableName(rec.timepoint, getProtoMapOrSingle(ctx), patient);
   const parsedInit = parseMrdNumeric(rec.value);
 
+  const tpChips = Array.isArray(protocol?.mrdTimepoints) && protocol.mrdTimepoints.length > 0
+    ? protocol.mrdTimepoints
+    : (DEFAULT_MRD_TIMEPOINTS_BY_PROTOCOL[pid] || DEFAULT_MRD_TIMEPOINTS_BY_PROTOCOL[IHR_PROTOCOL_ID]);
+
   const evalOpts = [];
-  for (const st of ctx.protocol.stages) {
+  for (const st of protocol?.stages || []) {
     for (const ev of st.evaluations || []) {
       if (ev.type === 'MRD') {
         evalOpts.push(`<option value="${esc(ev.name)}">${esc(st.short)} · ${esc(ev.name)}</option>`);
@@ -1585,10 +2006,21 @@ export function openMrdModal(patient, recId, ctx) {
         <label class="form-label">检测方法<span class="req">*</span></label>
         <div class="quick-opt-chips">
           ${Object.entries(MRD_METHODS).map(([k, meta]) => `
-            <button type="button" class="quick-chip ${(rec.method || 'MFC') === k ? 'active' : ''}" data-mrd-method="${esc(k)}">${esc(meta.label)}</button>
+            <button type="button" class="quick-chip ${(rec.method || 'MFC') === k ? 'active' : ''}" data-mrd-method="${esc(k)}">${esc(meta.label || meta)}</button>
           `).join('')}
         </div>
         <input type="hidden" id="mrd-method-val" value="${esc(rec.method || 'MFC')}">
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">评估时点（点选本方案常用时点或自定义输入）</label>
+        <div class="quick-opt-chips" id="mrd-tp-chips">
+          ${tpChips.map((tp) => `
+            <button type="button" class="quick-chip ${displayTp === tp ? 'active' : ''}" data-mrd-tp-chip="${esc(tp)}">${esc(tp)}</button>
+          `).join('')}
+        </div>
+        <input id="mrd-tp" class="form-input" type="text" list="mrd-tp-list" placeholder="如 D19 / D46 / D60 / 再诱导前" value="${esc(displayTp)}">
+        <datalist id="mrd-tp-list">${evalOpts.join('')}</datalist>
       </div>
 
       <div class="form-group">
@@ -1616,16 +2048,11 @@ export function openMrdModal(patient, recId, ctx) {
           <input id="mrd-date" class="form-input" type="date" value="${esc(rec.date || todayStr())}" required>
         </div>
         <div class="form-group">
-          <label class="form-label">评估时点</label>
-          <input id="mrd-tp" class="form-input" type="text" list="mrd-tp-list" placeholder="如 D19 / D46 / D124" value="${esc(displayTp)}">
-          <datalist id="mrd-tp-list">${evalOpts.join('')}</datalist>
+          <label class="form-label">备注</label>
+          <input id="mrd-note" class="form-input" type="text" placeholder="选填实验室说明" value="${esc(rec.note || '')}">
         </div>
       </div>
 
-      <div class="form-group">
-        <label class="form-label">备注</label>
-        <input id="mrd-note" class="form-input" type="text" placeholder="选填实验室说明或复查计划" value="${esc(rec.note || '')}">
-      </div>
       <button type="submit" class="btn btn-primary" style="width:100%">保存 MRD 记录</button>
     </form>
   `;
@@ -1642,9 +2069,9 @@ export function openMrdModal(patient, recId, ctx) {
   const refreshAlert = (c) => {
     const parsed = getComposedMrd(c);
     const tpRaw = c.querySelector('#mrd-tp')?.value.trim() || '';
-    const tpId = readableNameToEvalIdIfUnique(tpRaw, ctx.protocol, 'MRD');
+    const tpId = readableNameToEvalIdIfUnique(tpRaw, protocol, 'MRD');
     const curSid = deriveCurrentStageEntry(patient)?.stageId || '';
-    const msg = parsed ? checkHighRiskMrdAlert(`${tpId} ${tpRaw} ${curSid}`, parsed) : null;
+    const msg = parsed ? checkProtocolMrdClinicalAlert(pid, `${tpId} ${tpRaw} ${curSid}`, parsed) : null;
     const box = c.querySelector('#mrd-hr-alert');
     if (box) {
       box.style.display = msg ? 'block' : 'none';
@@ -1657,7 +2084,7 @@ export function openMrdModal(patient, recId, ctx) {
     const method = c.querySelector('#mrd-method-val').value || 'MFC';
     const parsed = getComposedMrd(c);
     const rawTp = c.querySelector('#mrd-tp').value.trim();
-    const timepoint = readableNameToEvalIdIfUnique(rawTp, ctx.protocol, 'MRD');
+    const timepoint = readableNameToEvalIdIfUnique(rawTp, protocol, 'MRD');
     const note = c.querySelector('#mrd-note').value.trim();
 
     if (!parseYMD(date) || !parsed) {
@@ -1689,7 +2116,7 @@ export function openMrdModal(patient, recId, ctx) {
     next.updatedAt = nowISO();
     if (!(await ctx.savePatient(next))) return;
     closeOverlay();
-    showToast(`已保存 ${MRD_METHOD_SHORT[method] || method} MRD（${parsed.value}）`);
+    showToast(`已保存 ${MRD_METHOD_SHORT[method] || method} MRD（${rawTp ? `${rawTp} ` : ''}${parsed.value}）`);
   };
 
   openSheet({
@@ -1704,6 +2131,23 @@ export function openMrdModal(patient, recId, ctx) {
           c.querySelector('#mrd-method-val').value = m;
           c.querySelectorAll('[data-mrd-method]').forEach((b) => b.classList.toggle('active', b === btn));
         });
+      });
+
+      const tpInp = c.querySelector('#mrd-tp');
+      c.querySelectorAll('[data-mrd-tp-chip]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tpVal = btn.getAttribute('data-mrd-tp-chip');
+          if (tpInp) tpInp.value = tpVal;
+          c.querySelectorAll('[data-mrd-tp-chip]').forEach((b) => b.classList.toggle('active', b === btn));
+          refreshAlert(c);
+        });
+      });
+      tpInp?.addEventListener('input', () => {
+        const curV = tpInp.value.trim();
+        c.querySelectorAll('[data-mrd-tp-chip]').forEach((b) => {
+          b.classList.toggle('active', b.getAttribute('data-mrd-tp-chip') === curV);
+        });
+        refreshAlert(c);
       });
 
       c.querySelectorAll('[data-mrd-preset]').forEach((btn) => {
@@ -1726,7 +2170,6 @@ export function openMrdModal(patient, recId, ctx) {
         refreshAlert(c);
       });
       c.querySelector('#mrd-num')?.addEventListener('input', () => refreshAlert(c));
-      c.querySelector('#mrd-tp')?.addEventListener('input', () => refreshAlert(c));
 
       refreshAlert(c);
       c.querySelector('#mrd-form')?.addEventListener('submit', (e) => { e.preventDefault(); save(c); });
@@ -1734,14 +2177,15 @@ export function openMrdModal(patient, recId, ctx) {
   });
 }
 
-// 7. 骨髓评估 新增/编辑（带 M1/M2/M3 一键胶囊）
+// 7. 骨髓评估 新增/编辑
 export function openBmModal(patient, recId, ctx) {
+  const protocol = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
   const existing = (patient.bmAssessments || []).find((m) => m.id === recId);
   const rec = existing || { date: todayStr(), timepoint: '', result: 'M1', evalResultId: null, note: '' };
-  const displayTp = evalIdToReadableName(rec.timepoint, ctx.protocol);
+  const displayTp = evalIdToReadableName(rec.timepoint, getProtoMapOrSingle(ctx), patient);
 
   const bmEvalOpts = [];
-  for (const st of ctx.protocol.stages) {
+  for (const st of protocol?.stages || []) {
     for (const ev of st.evaluations || []) {
       if (ev.type === 'BM') {
         bmEvalOpts.push(`<option value="${esc(ev.name)}">${esc(st.short)} · ${esc(ev.name)}</option>`);
@@ -1786,7 +2230,7 @@ export function openBmModal(patient, recId, ctx) {
     const date = c.querySelector('#bm-date').value;
     const result = c.querySelector('#bm-res').value.trim();
     const rawTp = c.querySelector('#bm-tp').value.trim();
-    const timepoint = readableNameToEvalIdIfUnique(rawTp, ctx.protocol, 'BM');
+    const timepoint = readableNameToEvalIdIfUnique(rawTp, protocol, 'BM');
     const note = c.querySelector('#bm-note').value.trim();
     if (!parseYMD(date) || !result) {
       const err = c.querySelector('#bm-err');
@@ -1834,24 +2278,43 @@ export function openBmModal(patient, recId, ctx) {
   });
 }
 
-// 8. 化验记录 新增/编辑（v4 关联 stageId，供治疗主页与阶段档案精准展示）
+// 8. 化验记录 新增/编辑（v5.0 L1：17 项标准指标分 4 组 + 自定义化验项 customItems 增删改）
 export function openLabModal(patient, recId, ctx, presetStageId = null) {
   const existing = (patient.labs || []).find((l) => l.id === recId);
   const sortedSh = sortStageHistory(patient.stageHistory || []);
   const curOpen = deriveCurrentStageEntry(patient);
-  const defaultStageId = existing?.stageId || presetStageId || curOpen?.stageId || sortedSh[sortedSh.length - 1]?.stageId || 'pvdl';
-  const rec = existing || { date: todayStr(), stageId: defaultStageId, note: '' };
+  const patientProto = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
+  const fallbackSid = patientProto?.stages?.[0]?.id || 'pvdl';
+  const defaultStageId = existing?.stageId || presetStageId || curOpen?.stageId || sortedSh[sortedSh.length - 1]?.stageId || fallbackSid;
+  const rec = existing || { date: todayStr(), stageId: defaultStageId, customItems: [], note: '' };
 
-  const stageOptsHTML = ctx.protocol.stages
-    .map((s) => `<option value="${esc(s.id)}" ${rec.stageId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`)
-    .join('');
+  let customRows = Array.isArray(rec.customItems)
+    ? rec.customItems.map((ci) => ({ ...ci }))
+    : [];
 
-  const inputsHTML = LAB_FIELDS.map((f) => `
-    <div class="form-group">
-      <label class="form-label" for="lab-${f.key}">${esc(f.label)} <span style="font-weight:400;color:var(--text-tertiary)">(${esc(f.unit)})</span></label>
-      <input id="lab-${f.key}" class="form-input" type="number" step="${f.step}" inputmode="decimal" placeholder="${esc(f.placeholder)}" value="${rec[f.key] !== null && rec[f.key] !== undefined ? esc(rec[f.key]) : ''}">
-    </div>
-  `).join('');
+  const stageOptsHTML = buildPatientStageSelectOptionsHTML(patient, ctx, rec.stageId);
+
+  const groupedFieldsHTML = LAB_GROUPS.map((grp) => {
+    const grpFields = LAB_FIELDS.filter((f) => f.group === grp.id);
+    const hasVal = grpFields.some((f) => rec[f.key] !== null && rec[f.key] !== undefined && rec[f.key] !== '');
+    const isOpen = Boolean(grp.defaultOpen || hasVal);
+    return `
+      <details class="lab-form-section" ${isOpen ? 'open' : ''}>
+        <summary class="lab-form-sec-title" style="cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between">
+          <span>${esc(grp.label || grp.title)}</span>
+          <span style="font-size:11px;font-weight:500;color:var(--text-tertiary)">${grp.defaultOpen ? '常用' : '点击展开/收起'}</span>
+        </summary>
+        <div class="form-row-2" style="margin-top:6px">
+          ${grpFields.map((f) => `
+            <div class="form-group" style="margin-bottom:8px">
+              <label class="form-label" style="font-size:11.5px" for="lab-${f.key}">${esc(f.label)} <span style="font-weight:400;color:var(--text-tertiary)">(${esc(f.unit)})</span></label>
+              <input id="lab-${f.key}" class="form-input" style="padding:7px 9px" type="number" step="${f.step}" inputmode="decimal" placeholder="${esc(f.placeholder)}" value="${rec[f.key] !== null && rec[f.key] !== undefined ? esc(rec[f.key]) : ''}">
+            </div>
+          `).join('')}
+        </div>
+      </details>
+    `;
+  }).join('');
 
   const bodyHTML = `
     <div id="lab-err" class="form-error" style="display:none"></div>
@@ -1866,9 +2329,17 @@ export function openLabModal(patient, recId, ctx, presetStageId = null) {
           <select id="lab-stage" class="form-select">${stageOptsHTML}</select>
         </div>
       </div>
-      <div class="form-row-2">
-        ${inputsHTML}
+
+      ${groupedFieldsHTML}
+
+      <div class="lab-form-section">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+          <span class="lab-form-sec-title" style="margin-bottom:0">自定义扩展指标（如 LDH、PT-INR、铁蛋白、淀粉酶）</span>
+          <button type="button" class="btn btn-soft btn-xs" id="lab-add-custom-btn">+ 添加自定义项</button>
+        </div>
+        <div id="lab-custom-list" style="display:flex;flex-direction:column;gap:6px"></div>
       </div>
+
       <div class="form-group">
         <label class="form-label">化验备注</label>
         <input id="lab-note" class="form-input" type="text" placeholder="如 骨髓抑制期、输板后复查" value="${esc(rec.note || '')}">
@@ -1877,21 +2348,71 @@ export function openLabModal(patient, recId, ctx, presetStageId = null) {
     </form>
   `;
 
+  const syncCustomInputsToArr = (c) => {
+    const rows = c.querySelectorAll('[data-ci-row]');
+    if (rows.length === 0 && customRows.length === 0) return;
+    const nextArr = [];
+    rows.forEach((rowEl) => {
+      nextArr.push({
+        name: rowEl.querySelector('[data-ci-name]')?.value.trim() || '',
+        value: rowEl.querySelector('[data-ci-val]')?.value.trim() || '',
+        unit: rowEl.querySelector('[data-ci-unit]')?.value.trim() || '',
+        flag: rowEl.querySelector('[data-ci-flag]')?.value || 'N'
+      });
+    });
+    customRows = nextArr;
+  };
+
+  const renderCustomRows = (c) => {
+    const listEl = c.querySelector('#lab-custom-list');
+    if (!listEl) return;
+    if (customRows.length === 0) {
+      listEl.innerHTML = `<div style="font-size:12px;color:var(--text-tertiary)">暂无自定义项，可点右上角「+ 添加自定义项」或使用「智能导入」自动提取。</div>`;
+      return;
+    }
+    listEl.innerHTML = customRows.map((ci, idx) => `
+      <div class="custom-lab-edit-row" data-ci-row="${idx}">
+        <input type="text" class="form-input" data-ci-name placeholder="项目名(如 LDH)" value="${esc(ci.name || '')}" style="flex:1.4;padding:6px 8px">
+        <input type="text" class="form-input" data-ci-val placeholder="结果" value="${esc(ci.value ?? '')}" style="flex:1;padding:6px 8px">
+        <input type="text" class="form-input" data-ci-unit placeholder="单位" value="${esc(ci.unit || '')}" style="flex:0.9;padding:6px 8px">
+        <select class="form-select" data-ci-flag style="flex:0.75;padding:6px 4px">
+          <option value="N" ${(!ci.flag || ci.flag === 'N') ? 'selected' : ''}>正常</option>
+          <option value="↑" ${ci.flag === '↑' ? 'selected' : ''}>↑偏高</option>
+          <option value="↓" ${ci.flag === '↓' ? 'selected' : ''}>↓偏低</option>
+        </select>
+        <button type="button" class="btn btn-danger btn-xs" data-ci-del="${idx}" style="padding:6px 8px">×</button>
+      </div>
+    `).join('');
+
+    listEl.querySelectorAll('[data-ci-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        syncCustomInputsToArr(c);
+        const delIdx = Number(btn.getAttribute('data-ci-del'));
+        customRows.splice(delIdx, 1);
+        renderCustomRows(c);
+      });
+    });
+  };
+
   const save = async (c) => {
     const date = c.querySelector('#lab-date').value;
-    const stageId = c.querySelector('#lab-stage').value || inferStageIdForDate(patient.stageHistory, date);
+    const stageId = c.querySelector('#lab-stage').value || inferStageIdForDate(patient.stageHistory, date, fallbackSid);
     if (!parseYMD(date)) {
       const err = c.querySelector('#lab-err');
       err.textContent = '请选择有效的化验日期';
       err.style.display = 'block';
       return;
     }
+    syncCustomInputsToArr(c);
+    const cleanedCustom = customRows.filter((ci) => ci.name && ci.value !== '');
+
     const item = { id: existing?.id || genId('lab'), date, stageId };
     for (const f of LAB_FIELDS) {
-      const raw = c.querySelector(`#lab-${f.key}`).value.trim();
+      const raw = c.querySelector(`#lab-${f.key}`)?.value.trim() ?? '';
       const num = raw === '' ? null : Number(raw);
       item[f.key] = num !== null && Number.isFinite(num) ? num : null;
     }
+    item.customItems = cleanedCustom;
     item.note = c.querySelector('#lab-note').value.trim();
 
     const next = clonePatient(patient);
@@ -1909,21 +2430,426 @@ export function openLabModal(patient, recId, ctx, presetStageId = null) {
   };
 
   openSheet({
-    title: existing ? '编辑化验记录' : '新增化验记录',
+    title: existing ? '编辑化验记录（17项+自定义）' : '新增化验记录（17项+自定义）',
     bodyHTML,
     rightActionText: '保存',
     onRightAction: save,
     onMount: (c) => {
+      renderCustomRows(c);
+      c.querySelector('#lab-add-custom-btn')?.addEventListener('click', () => {
+        syncCustomInputsToArr(c);
+        customRows.push({ name: '', value: '', unit: '', flag: 'N' });
+        renderCustomRows(c);
+      });
+
       const dateInp = c.querySelector('#lab-date');
       const stageSel = c.querySelector('#lab-stage');
       let stageTouched = Boolean(existing || presetStageId);
       stageSel?.addEventListener('change', () => { stageTouched = true; });
       dateInp?.addEventListener('change', () => {
         if (!stageTouched && parseYMD(dateInp.value) && stageSel) {
-          stageSel.value = inferStageIdForDate(patient.stageHistory, dateInp.value);
+          stageSel.value = inferStageIdForDate(patient.stageHistory, dateInp.value, fallbackSid);
         }
       });
       c.querySelector('#lab-form')?.addEventListener('submit', (e) => { e.preventDefault(); save(c); });
+    }
+  });
+}
+
+// 8b. 离线智能化验导入弹窗（v5.0 L2：支持医院6列截屏实况文本 OCR + 临床简写 + 血小板比积 PCT 安全拦截 + 当日多单合并/新建）
+const SAMPLE_OCR_DEMO_TEXT = [
+  '白细胞计数 WBC 2.76 ×10~9/L ↓ 4.30-11.30',
+  '中性粒细胞绝对值 NEU 1.48 ×10~9/L ↓ 1.60-7.80',
+  '血红蛋白测定 HGB 116 g/L N 118-156',
+  '血小板计数 PLT 273 ×10~9/L N 167-453',
+  '血小板比积测定 PCT 2.60 mL/L N 1.60-3.50',
+  '丙氨酸氨基转移酶 ALT 38 U/L N 7-30',
+  '总胆红素 TBIL 11.2 μmol/L N 3.4-17.1',
+  'C反应蛋白 CRP 14.6 mg/L ↑ 0-8',
+  '国际标准比率 PT-INR 1.14 N 0.82-1.15',
+  '纤维蛋白原含量 FIB 2.09 g/L N 2.00-4.00',
+  '乳酸脱氢酶 LDH 231 U/L N 120-250'
+].join('\n');
+
+export function openSmartLabImportModal(patient, ctx, presetStageId = null) {
+  const sortedSh = sortStageHistory(patient.stageHistory || []);
+  const curOpen = deriveCurrentStageEntry(patient);
+  const patientProto = getPatientProtocol(patient, getProtoMapOrSingle(ctx));
+  const fallbackSid = patientProto?.stages?.[0]?.id || 'pvdl';
+  const defaultStageId = presetStageId || curOpen?.stageId || sortedSh[sortedSh.length - 1]?.stageId || fallbackSid;
+  const today = todayStr();
+  const stageOptsHTML = buildPatientStageSelectOptionsHTML(patient, ctx, defaultStageId);
+
+  let currentParsed = { date: null, fields: {}, customItems: [], warnings: [], unmatchedCount: 0 };
+  let saveMode = 'merge'; // 'merge' | 'new'
+  let saveModeTouched = false;
+  let dateTouched = false;
+
+  const bodyHTML = `
+    <div id="sl-err" class="form-error" style="display:none"></div>
+    <form id="sl-form" novalidate>
+      <details class="iphone-ocr-tip">
+        <summary>📱 iPhone 化验单截屏一键提取技巧（100% 离线）</summary>
+        <div class="iphone-ocr-tip-body">
+          1. <strong>相册实况文本</strong>：医院 App 截屏血常规/生化/凝血报告 → 在截图预览或相册长按文字点「全选 → 拷贝」→ 回到此处点「粘贴识别」；多张单子可分次导入并自动合并到同一天！<br>
+          2. <strong>iOS 快捷指令</strong>：新建快捷指令「截屏 → 从图像中提取文本 → 拷贝至剪贴板 → 打开 URL」，绑定轻点背面即可 2 秒完成提取。<br>
+          3. <strong>查房手写简写</strong>：也支持直接输入 <code>WBC 3.2 ANC 0.42 Hb 95 PLT 48 CRP 18.5 降钙素原 0.35 K 3.6</code>。
+        </div>
+      </details>
+
+      <div class="form-group" style="margin-top:8px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;flex-wrap:wrap">
+          <label class="form-label" style="margin-bottom:0" for="sl-raw">粘贴化验单实况文本或输入简写<span class="req">*</span></label>
+          <div style="display:flex;gap:5px">
+            <button type="button" class="btn btn-soft btn-xs" id="sl-paste-btn">📋 剪贴板粘贴</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="sl-demo-btn">示例</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="sl-clear-btn">清空</button>
+          </div>
+        </div>
+        <textarea id="sl-raw" class="form-textarea" rows="4" placeholder="粘贴医院报告 OCR 文本（支持跨行折行表格）或输入如：WBC 2.76 ANC 1.48 Hb 116 PLT 273 ALT 42 CRP 18.5 K 3.8 Fib 2.09"></textarea>
+      </div>
+
+      <div id="sl-warnings" style="display:none;margin-bottom:10px"></div>
+
+      <div id="sl-preview-wrap" class="smart-lab-box" style="margin-bottom:10px">
+        <div style="font-size:12.5px;color:var(--text-tertiary);text-align:center;padding:8px 0">
+          粘贴或输入文本后，此处将实时列出识别到的标准指标与扩展指标供核对修改
+        </div>
+      </div>
+
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label">化验日期<span class="req">*</span></label>
+          <input id="sl-date" class="form-input" type="date" value="${esc(today)}" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">归属治疗阶段</label>
+          <select id="sl-stage" class="form-select">${stageOptsHTML}</select>
+        </div>
+      </div>
+
+      <div class="form-group" id="sl-merge-wrap">
+        <label class="form-label">同日多张化验单保存方式</label>
+        <div class="segmented-control" style="grid-template-columns: 1.35fr 1fr;margin-bottom:4px">
+          <button type="button" class="seg-btn active" data-sl-mode="merge">合并到当日已有（保留未覆盖项）</button>
+          <button type="button" class="seg-btn" data-sl-mode="new">新建一条记录</button>
+        </div>
+        <div class="form-hint" id="sl-merge-hint"></div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">化验备注（选填）</label>
+        <input id="sl-note" class="form-input" type="text" placeholder="如 实况文本导入、血常规+生化+凝血">
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%">确认导入化验数据</button>
+    </form>
+  `;
+
+  const findLastSameDayLabIndex = (labsArr, dateStr) => {
+    if (!Array.isArray(labsArr) || !dateStr) return -1;
+    for (let idx = labsArr.length - 1; idx >= 0; idx--) {
+      if (labsArr[idx] && labsArr[idx].date === dateStr) return idx;
+    }
+    return -1;
+  };
+
+  const findSameDayLab = (dateStr) => {
+    const idx = findLastSameDayLabIndex(patient.labs, dateStr);
+    return idx !== -1 ? patient.labs[idx] : null;
+  };
+
+  const updateMergeModeUI = (c) => {
+    const dVal = c.querySelector('#sl-date')?.value || today;
+    const sameDay = findSameDayLab(dVal);
+    if (!saveModeTouched) {
+      saveMode = sameDay ? 'merge' : 'new';
+    }
+    c.querySelectorAll('[data-sl-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-sl-mode') === saveMode);
+    });
+    const hintEl = c.querySelector('#sl-merge-hint');
+    if (hintEl) {
+      if (sameDay) {
+        const existStdLabels = LAB_FIELDS
+          .filter((f) => sameDay[f.key] !== null && sameDay[f.key] !== undefined && sameDay[f.key] !== '')
+          .map((f) => f.label || f.key.toUpperCase());
+        const existCustomLabels = (sameDay.customItems || [])
+          .map((ci) => String(ci?.name || '').trim())
+          .filter(Boolean);
+        const existAll = [...existStdLabels, ...existCustomLabels];
+        const summaryStr = existAll.length > 0
+          ? `${existAll.slice(0, 6).join('、')}${existAll.length > 6 ? ` 等${existAll.length}项` : ''}`
+          : '既有记录';
+        hintEl.textContent = saveMode === 'merge'
+          ? `检测到 ${dVal} 已有记录（含 ${summaryStr}）：将仅更新本次识别到的指标，完整保留原有未覆盖项。`
+          : `检测到 ${dVal} 已有记录（含 ${summaryStr}）：将在同一日期下额外新建一条独立化验记录。`;
+      } else {
+        hintEl.textContent = `${dVal} 当日暂无已有记录，将直接创建该日化验记录。`;
+      }
+    }
+  };
+
+  const renderPreview = (c) => {
+    const raw = c.querySelector('#sl-raw')?.value || '';
+    currentParsed = parseLabText(raw);
+    const parsedFields = currentParsed?.fields || currentParsed?.standard || {};
+    const detectedDate = currentParsed?.date || currentParsed?.detectedDate || null;
+
+    if (detectedDate && !dateTouched) {
+      const dateInp = c.querySelector('#sl-date');
+      if (dateInp && parseYMD(detectedDate)) {
+        dateInp.value = detectedDate;
+        const stageSel = c.querySelector('#sl-stage');
+        if (stageSel) stageSel.value = inferStageIdForDate(patient.stageHistory, detectedDate, fallbackSid);
+      }
+    }
+    updateMergeModeUI(c);
+
+    const warnBox = c.querySelector('#sl-warnings');
+    if (warnBox) {
+      const warnList = (currentParsed?.warnings || [])
+        .map((w) => (typeof w === 'string' ? w : (w?.message || '')))
+        .filter(Boolean);
+      if (warnList.length > 0) {
+        warnBox.style.display = 'block';
+        warnBox.innerHTML = warnList.map((msg) => `
+          <div class="precaution-item prec-warn" style="margin-bottom:5px;font-size:12px">
+            <strong>🛡 智能安全消歧拦截：</strong>${esc(msg)}
+          </div>
+        `).join('');
+      } else {
+        warnBox.style.display = 'none';
+        warnBox.innerHTML = '';
+      }
+    }
+
+    const prevWrap = c.querySelector('#sl-preview-wrap');
+    if (!prevWrap) return;
+
+    const stdEntries = LAB_FIELDS.filter((f) => parsedFields[f.key] !== undefined && parsedFields[f.key] !== null);
+    const customEntries = Array.isArray(currentParsed?.customItems) ? currentParsed.customItems : [];
+
+    if (stdEntries.length === 0 && customEntries.length === 0) {
+      prevWrap.innerHTML = `
+        <div style="font-size:12.5px;color:var(--text-tertiary);text-align:center;padding:8px 0">
+          ${raw.trim() ? '暂未匹配到可识别的化验数值，请检查格式或点击上方「示例」查看支持格式' : '粘贴或输入文本后，此处将实时列出识别到的标准指标与扩展指标供核对修改'}
+        </div>
+      `;
+      return;
+    }
+
+    const stdHTML = stdEntries.length > 0 ? `
+      <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px">
+        ✓ 已识别标准临床指标（${stdEntries.length} 项，可直接微调或取消勾选）
+      </div>
+      <div class="smart-std-grid">
+        ${stdEntries.map((f) => {
+          const val = parsedFields[f.key];
+          const chk = checkLabAbnormal(f.key, val);
+          const badgeCls = chk.level === 'critical' ? 'is-crit' : (chk.level === 'warn' ? 'is-warn' : '');
+          return `
+            <div class="smart-std-item ${badgeCls}">
+              <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:650;margin-bottom:3px">
+                <input type="checkbox" data-sl-std-chk="${esc(f.key)}" checked style="accent-color:var(--accent)">
+                <span>${esc(f.label)}</span>
+              </label>
+              <div style="display:flex;align-items:center;gap:4px">
+                <input type="number" step="any" inputmode="decimal" class="form-input" data-sl-std-val="${esc(f.key)}" value="${esc(val)}" style="padding:5px 7px;font-size:16px">
+                <span style="font-size:11px;color:var(--text-tertiary);white-space:nowrap">${esc(f.unit)}</span>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    ` : '';
+
+    const customHTML = customEntries.length > 0 ? `
+      <div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin:${stdEntries.length > 0 ? '10px' : '0'} 0 6px">
+        + 自动归入自定义扩展项（${customEntries.length} 项，勾选保存）
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px">
+        ${customEntries.map((ci, idx) => `
+          <div class="smart-custom-item">
+            <input type="checkbox" data-sl-ci-chk="${idx}" ${ci.selected === false ? '' : 'checked'} style="accent-color:var(--accent)">
+            <input type="text" class="form-input" data-sl-ci-name="${idx}" value="${esc(ci.name)}" style="flex:1.5;padding:5px 7px;font-size:16px">
+            <input type="text" class="form-input" data-sl-ci-val="${idx}" value="${esc(ci.value)}" style="flex:0.9;padding:5px 7px;font-size:16px">
+            <span style="font-size:11.5px;color:var(--text-tertiary);min-width:34px">${esc(ci.unit || '')}${ci.flag && ci.flag !== 'N' ? ` ${esc(ci.flag)}` : ''}</span>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    prevWrap.innerHTML = stdHTML + customHTML;
+  };
+
+  const save = async (c) => {
+    const err = c.querySelector('#sl-err');
+    const date = c.querySelector('#sl-date').value;
+    const stageId = c.querySelector('#sl-stage').value || inferStageIdForDate(patient.stageHistory, date, fallbackSid);
+    const note = c.querySelector('#sl-note').value.trim();
+
+    if (!parseYMD(date)) {
+      err.textContent = '请选择有效的化验日期';
+      err.style.display = 'block';
+      return;
+    }
+
+    const pickedStd = {};
+    let pickedCount = 0;
+    c.querySelectorAll('[data-sl-std-chk]').forEach((chk) => {
+      if (!chk.checked) return;
+      const key = chk.getAttribute('data-sl-std-chk');
+      const valRaw = c.querySelector(`[data-sl-std-val="${key}"]`)?.value.trim() ?? '';
+      const num = valRaw === '' ? null : Number(valRaw);
+      if (num !== null && Number.isFinite(num)) {
+        pickedStd[key] = num;
+        pickedCount += 1;
+      }
+    });
+
+    const pickedCustom = [];
+    const customSource = Array.isArray(currentParsed?.customItems) ? currentParsed.customItems : [];
+    c.querySelectorAll('[data-sl-ci-chk]').forEach((chk) => {
+      if (!chk.checked) return;
+      const idx = Number(chk.getAttribute('data-sl-ci-chk'));
+      const orig = customSource[idx] || {};
+      const name = c.querySelector(`[data-sl-ci-name="${idx}"]`)?.value.trim() || orig.name || '';
+      const value = c.querySelector(`[data-sl-ci-val="${idx}"]`)?.value.trim() || orig.value || '';
+      if (name && value !== '') {
+        pickedCustom.push({
+          name,
+          value: String(value),
+          unit: orig.unit || '',
+          flag: orig.flag && orig.flag !== 'N' ? orig.flag : ''
+        });
+        pickedCount += 1;
+      }
+    });
+
+    if (pickedCount === 0) {
+      err.textContent = '未勾选任何有效化验指标，请先粘贴报告文本并核对预览项';
+      err.style.display = 'block';
+      return;
+    }
+
+    const next = clonePatient(patient);
+    next.labs = Array.isArray(next.labs) ? next.labs : [];
+
+    const existingSameDayIdx = saveMode === 'merge'
+      ? findLastSameDayLabIndex(next.labs, date)
+      : -1;
+
+    if (existingSameDayIdx !== -1) {
+      const target = { ...next.labs[existingSameDayIdx] };
+      target.stageId = stageId || target.stageId;
+      for (const f of LAB_FIELDS) {
+        if (pickedStd[f.key] !== undefined) {
+          target[f.key] = pickedStd[f.key];
+        } else if (target[f.key] === undefined) {
+          target[f.key] = null;
+        }
+      }
+      const mergedCustom = Array.isArray(target.customItems) ? [...target.customItems] : [];
+      for (const ci of pickedCustom) {
+        const hitIdx = mergedCustom.findIndex((x) => x && x.name === ci.name);
+        if (hitIdx !== -1) mergedCustom[hitIdx] = ci;
+        else mergedCustom.push(ci);
+      }
+      target.customItems = mergedCustom;
+      if (note) {
+        target.note = target.note ? `${target.note}；${note}` : note;
+      }
+      next.labs[existingSameDayIdx] = target;
+      next.updatedAt = nowISO();
+      if (!(await ctx.savePatient(next))) return;
+      closeOverlay();
+      showToast(`已将 ${pickedCount} 项指标无损合并至 ${date} 化验记录`);
+    } else {
+      const newLab = {
+        id: genId('lab'),
+        date,
+        stageId,
+        customItems: pickedCustom,
+        note
+      };
+      for (const f of LAB_FIELDS) {
+        newLab[f.key] = pickedStd[f.key] !== undefined ? pickedStd[f.key] : null;
+      }
+      next.labs.push(newLab);
+      next.updatedAt = nowISO();
+      if (!(await ctx.savePatient(next))) return;
+      closeOverlay();
+      showToast(`已智能导入 ${pickedCount} 项化验指标（${date}）`);
+    }
+  };
+
+  openSheet({
+    title: '✨ 智能导入化验（离线识别）',
+    bodyHTML,
+    rightActionText: '导入',
+    onRightAction: save,
+    onMount: (c) => {
+      const rawInp = c.querySelector('#sl-raw');
+      const dateInp = c.querySelector('#sl-date');
+      const stageSel = c.querySelector('#sl-stage');
+
+      updateMergeModeUI(c);
+
+      rawInp?.addEventListener('input', () => renderPreview(c));
+
+      c.querySelector('#sl-paste-btn')?.addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard?.readText) {
+            const clip = await navigator.clipboard.readText();
+            if (clip && rawInp) {
+              rawInp.value = clip;
+              renderPreview(c);
+              return;
+            }
+          }
+          rawInp?.focus();
+          showToast('请在输入框内长按选择「粘贴」');
+        } catch (_) {
+          rawInp?.focus();
+          showToast('请在下方输入框内长按选择「粘贴」');
+        }
+      });
+
+      c.querySelector('#sl-demo-btn')?.addEventListener('click', () => {
+        if (rawInp) {
+          rawInp.value = SAMPLE_OCR_DEMO_TEXT;
+          renderPreview(c);
+        }
+      });
+
+      c.querySelector('#sl-clear-btn')?.addEventListener('click', () => {
+        if (rawInp) {
+          rawInp.value = '';
+          renderPreview(c);
+        }
+      });
+
+      dateInp?.addEventListener('change', () => {
+        dateTouched = true;
+        if (parseYMD(dateInp.value) && stageSel) {
+          stageSel.value = inferStageIdForDate(patient.stageHistory, dateInp.value, fallbackSid);
+        }
+        updateMergeModeUI(c);
+      });
+
+      c.querySelectorAll('[data-sl-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          saveModeTouched = true;
+          saveMode = btn.getAttribute('data-sl-mode') || 'merge';
+          updateMergeModeUI(c);
+        });
+      });
+
+      c.querySelector('#sl-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        save(c);
+      });
     }
   });
 }
@@ -2041,21 +2967,21 @@ export function openNotesModal(patient, ctx) {
   });
 }
 
-// 11. 阶段开始/结束日期编辑与补录（严格保留 stageNotes[] 与 subStarts）
+// 11. 阶段开始/结束日期编辑与补录（支持跨方案历史阶段）
 export function openStageHistoryModal(patient, idx, ctx, preset = null) {
+  const protoMap = getProtoMapOrSingle(ctx);
+  const protocol = getPatientProtocol(patient, protoMap);
   const sortedRef = sortStageHistory(patient.stageHistory || []);
   const isEdit = idx !== null && idx !== undefined;
   const rec = isEdit
     ? sortedRef[idx]
-    : (preset || { stageId: 'pvdl', startDate: todayStr(), endDate: todayStr(), stageNotes: [] });
+    : (preset || { stageId: protocol?.stages?.[0]?.id || 'pvdl', startDate: todayStr(), endDate: todayStr(), stageNotes: [] });
 
   const isEditingOpenStage = !patient.archived && isEdit && isOpenDate(rec.endDate);
   const otherOpenStageExists = sortedRef.some((item, i) => i !== idx && isOpenDate(item.endDate));
   const mustHaveEndDate = patient.archived || (!isEditingOpenStage && otherOpenStageExists);
 
-  const stageOpts = ctx.protocol.stages
-    .map((s) => `<option value="${esc(s.id)}" ${rec.stageId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`)
-    .join('');
+  const stageOpts = buildPatientStageSelectOptionsHTML(patient, ctx, rec.stageId);
 
   const bodyHTML = `
     <div id="sh-err" class="form-error" style="display:none"></div>
@@ -2123,7 +3049,7 @@ export function openStageHistoryModal(patient, idx, ctx, preset = null) {
 
     const dupStage = sortedRef.some((item, i) => i !== idx && item.stageId === stageId);
     if (dupStage) {
-      const stTitle = ctx.protocol.stagesById[stageId]?.name || stageId;
+      const stTitle = resolveStageMeta(stageId, rec.protocolId, patient, protoMap)?.name || stageId;
       err.textContent = `阶段「${stTitle}」已有记录，请直接点击该阶段右侧按钮修改时间`;
       err.style.display = 'block';
       return;
@@ -2131,7 +3057,7 @@ export function openStageHistoryModal(patient, idx, ctx, preset = null) {
 
     const otherOpenStage = sortedRef.find((item, i) => i !== idx && isOpenDate(item.endDate)) || null;
     if (!isEditingOpenStage && otherOpenStage) {
-      const openName = ctx.protocol.stagesById[otherOpenStage.stageId]?.name || otherOpenStage.stageId;
+      const openName = resolveStageMeta(otherOpenStage.stageId, otherOpenStage.protocolId, patient, protoMap)?.name || otherOpenStage.stageId;
       if (diffDays(startDate, otherOpenStage.startDate) < 0) {
         err.textContent = `历史阶段开始日期不能晚于当前进行中阶段「${openName}」的开始日期（${otherOpenStage.startDate}）`;
         err.style.display = 'block';
@@ -2149,7 +3075,7 @@ export function openStageHistoryModal(patient, idx, ctx, preset = null) {
       for (const prev of closedOthers) {
         const boundDate = prev.endDate || prev.startDate;
         if (boundDate && diffDays(boundDate, startDate) < 0) {
-          const prevName = ctx.protocol.stagesById[prev.stageId]?.name || prev.stageId;
+          const prevName = resolveStageMeta(prev.stageId, prev.protocolId, patient, protoMap, prev.stageName)?.name || prev.stageId;
           err.textContent = `当前阶段开始日期不能早于已完成阶段「${prevName}」的结束日期（${boundDate}）`;
           err.style.display = 'block';
           return;
@@ -2167,7 +3093,7 @@ export function openStageHistoryModal(patient, idx, ctx, preset = null) {
     let prunedSubStarts = false;
 
     if (isEdit && rec.subStarts && rec.stageId === stageId) {
-      const stMeta = ctx.protocol.stagesById[stageId];
+      const stMeta = resolveStageMeta(stageId, rec.protocolId, patient, protoMap);
       const firstSubKey = Array.isArray(stMeta?.subCycles) && stMeta.subCycles.length > 0
         ? stMeta.subCycles[0].id
         : (stMeta?.cycleConfig ? 'c1' : null);
@@ -2210,7 +3136,8 @@ export function openStageHistoryModal(patient, idx, ctx, preset = null) {
       endInp?.addEventListener('input', () => { endTouched = true; });
       startInp?.addEventListener('change', () => {
         if (!isEditingOpenStage && endInp && !endTouched && parseYMD(startInp.value)) {
-          const stDur = Number(ctx.protocol.stagesById[preset?.lockStage ? rec.stageId : c.querySelector('#sh-stage').value]?.durationDays) || 14;
+          const chosenSid = preset?.lockStage ? rec.stageId : c.querySelector('#sh-stage').value;
+          const stDur = Number(resolveStageMeta(chosenSid, rec.protocolId, patient, protoMap)?.durationDays) || 14;
           endInp.value = addDays(startInp.value, stDur - 1);
         }
       });
@@ -2219,13 +3146,13 @@ export function openStageHistoryModal(patient, idx, ctx, preset = null) {
   });
 }
 
-// 12. 间期（c1–c6）/ 再诱导（w19–w21）/ 维持（c1–c8）各子周期实际开始日期设置弹窗
+// 12. 各子周期实际开始日期设置弹窗
 export function openSubStartsModal(patient, historyIdx, stage, ctx) {
   const sortedRef = sortStageHistory(patient.stageHistory || []);
   const stageEntry = sortedRef[historyIdx];
   if (!stageEntry || !stage) return;
 
-  const schedule = resolveSubCycleSchedule(stageEntry, stage);
+  const schedule = resolveSubCycleSchedule(stageEntry, stage, patient);
   if (schedule.length === 0) return;
 
   const bodyHTML = `

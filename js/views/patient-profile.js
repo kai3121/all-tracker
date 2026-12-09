@@ -1,6 +1,12 @@
-// 子页 3：基本资料 · 诊断 · 疗效 · 全程化验 · 阶段时间（满足 v4.0 验收标准 F1、F2、T2、T3、X2）
-// 顶部柔红霉素（DNR）累积剂量进度条 + 基本信息/身高体重BSA、诊断、MRD转阴趋势条与方法区分、全程血象趋势图、全路径阶段档案查阅与 subStarts、住院记录、底部危险区
-import { LAB_FIELDS, MRD_METHOD_SHORT, checkLabAbnormal, nowISO } from '../constants.js';
+// 子页 3：基本资料 · 诊断 · 疗效 · 全程化验 · 阶段时间（v5.0：支持三方案路径展示、跨方案低危升级轨迹与时间轴、17项+自定义化验表与智能导入 L1/L2、手机号拨打 R2）
+import {
+  LR_PROTOCOL_ID,
+  TALL_PROTOCOL_ID,
+  LAB_FIELDS,
+  MRD_METHOD_SHORT,
+  checkLabAbnormal,
+  nowISO
+} from '../constants.js';
 import {
   BRANCH_STAGE_PATHS,
   todayStr,
@@ -8,6 +14,9 @@ import {
   diffDays,
   isOpenDate,
   sortStageHistory,
+  getPatientProtocol,
+  resolveStageMeta,
+  isTallEtpPatient,
   calcExpectedStageEndDate,
   syncOpenChemoPlansWithMeasurements
 } from '../derive.js';
@@ -23,10 +32,12 @@ import {
   openMeasurementModal,
   openDiagnosisModal,
   openTreatmentMetaModal,
+  openLrUpgradeModal,
   openAdmissionModal,
   openMrdModal,
   openBmModal,
   openLabModal,
+  openSmartLabImportModal,
   openNotesModal,
   openStageHistoryModal,
   openSubStartsModal,
@@ -34,24 +45,50 @@ import {
 } from './detail-modals.js';
 
 function clonePatient(p) {
-  return structuredClone ? structuredClone(p) : JSON.parse(JSON.stringify(p));
+  return typeof structuredClone === 'function' ? structuredClone(p) : JSON.parse(JSON.stringify(p));
 }
 
-function formatTimepoint(tp, protocol, fallback) {
+function formatTimepoint(tp, protoMapOrSingle, patient, fallback) {
   if (!tp) return fallback;
-  for (const st of protocol?.stages || []) {
-    for (const ev of st.evaluations || []) {
-      if (ev.id === tp) return ev.name;
+  const searchList = protoMapOrSingle && !protoMapOrSingle.stages
+    ? Object.values(protoMapOrSingle)
+    : [getPatientProtocol(patient, protoMapOrSingle)].filter(Boolean);
+  for (const proto of searchList) {
+    for (const st of proto?.stages || []) {
+      for (const ev of st.evaluations || []) {
+        if (ev.id === tp) return ev.name;
+      }
     }
   }
   return tp;
 }
 
-function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) {
-  const pathIds = [...(BRANCH_STAGE_PATHS[dp.branchKey] || BRANCH_STAGE_PATHS.undecided)];
-  for (const sh of sortedStageHistory) {
-    if (sh?.stageId && !pathIds.includes(sh.stageId)) {
-      pathIds.push(sh.stageId);
+function renderBranchStageTimelineHTML(dp, sortedStageHistory, protoMap, patientProto, today) {
+  const p = dp.patient;
+  const basePath = [...(BRANCH_STAGE_PATHS[dp.branchKey] || BRANCH_STAGE_PATHS.undecided)];
+  const currStageId = dp.currentStageEntry?.stageId || null;
+
+  let pathIds;
+  if (dp.hasUpgradedFromLr) {
+    // 跨方案升级患者：前段按已记录的真实低危+已进入中高危阶段按序排列，后段衔接当前中高危分支的未进入阶段
+    pathIds = [];
+    for (const sh of sortedStageHistory) {
+      if (sh?.stageId && !pathIds.includes(sh.stageId)) {
+        pathIds.push(sh.stageId);
+      }
+    }
+    const basePos = currStageId ? basePath.indexOf(currStageId) : -1;
+    if (basePos !== -1) {
+      for (const nxtSid of basePath.slice(basePos + 1)) {
+        if (!pathIds.includes(nxtSid)) pathIds.push(nxtSid);
+      }
+    }
+  } else {
+    pathIds = [...basePath];
+    for (const sh of sortedStageHistory) {
+      if (sh?.stageId && !pathIds.includes(sh.stageId)) {
+        pathIds.push(sh.stageId);
+      }
     }
   }
 
@@ -63,12 +100,11 @@ function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) 
     recordedByStage.get(sh.stageId).push({ sh, idx });
   });
 
-  const currStageId = dp.currentStageEntry?.stageId || null;
   const currPathPos = currStageId ? pathIds.indexOf(currStageId) : -1;
 
   let projectedCursor = null;
   if (dp.currentStageEntry && dp.currentStage) {
-    const expEnd = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today);
+    const expEnd = calcExpectedStageEndDate(dp.currentStageEntry, dp.currentStage, today, p);
     projectedCursor = expEnd
       ? addDays(expEnd, 1)
       : addDays(dp.currentStageEntry.startDate, Number(dp.currentStage.durationDays));
@@ -76,21 +112,23 @@ function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) 
 
   const rows = [];
   pathIds.forEach((sid, pos) => {
-    const stMeta = protocol.stagesById[sid];
-    if (!stMeta) return;
     const recs = recordedByStage.get(sid);
+    const sampleSh = recs?.[0]?.sh || null;
+    const stMeta = resolveStageMeta(sid, sampleSh?.protocolId, p, protoMap, sampleSh?.stageName);
+    if (!stMeta || !stMeta.id) return;
 
     if (recs && recs.length > 0) {
       for (const { sh, idx } of recs) {
         const isOpen = isOpenDate(sh.endDate);
+        const isCrossProto = Boolean(sh.protocolId && sh.protocolId !== p.protocolId);
         const rawSpan = isOpen
           ? diffDays(sh.startDate, today)
           : diffDays(sh.startDate, sh.endDate);
         const actualDays = rawSpan !== null ? rawSpan + 1 : null;
-        const stdDays = Number(stMeta.durationDays);
+        const stdDays = Number(stMeta.durationDays) || null;
 
         let compareText = '';
-        if (actualDays !== null && Number.isFinite(stdDays)) {
+        if (actualDays !== null && stdDays) {
           if (isOpen) {
             const over = actualDays - stdDays;
             compareText = over > 0
@@ -120,7 +158,8 @@ function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) 
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
               <div style="min-width:0;flex:1">
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-                  <span style="font-weight:700;font-size:14px">${esc(stMeta.name)}</span>
+                  <span style="font-weight:700;font-size:14px">${esc(sh.stageName || stMeta.name)}</span>
+                  ${isCrossProto ? '<span class="badge badge-placeholder" style="background:var(--amber-soft);color:var(--amber)">原低危方案</span>' : ''}
                   ${isOpen
                     ? '<span class="badge badge-inpatient">当前阶段</span>'
                     : '<span class="badge badge-outpatient">已完成</span>'
@@ -131,9 +170,11 @@ function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) 
                   <span class="date-sep">·</span>
                   <span class="nowrap-date">结束：${isOpen ? '进行中' : `<strong>${esc(sh.endDate)}</strong>`}</span>
                 </div>
-                <div style="font-size:12px;color:${isOpen && actualDays !== null && actualDays > stdDays ? 'var(--red)' : 'var(--accent)'};font-weight:500;margin-top:2px">
-                  ${esc(compareText)}
-                </div>
+                ${compareText ? `
+                  <div style="font-size:12px;color:${isOpen && actualDays !== null && stdDays && actualDays > stdDays ? 'var(--red)' : 'var(--accent)'};font-weight:500;margin-top:2px">
+                    ${esc(compareText)}
+                  </div>
+                ` : ''}
                 ${subSummaryHTML}
               </div>
               <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
@@ -154,7 +195,7 @@ function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) 
       return;
     }
 
-    const isPriorMissing = dp.status === 'archived' || (currPathPos !== -1 && pos < currPathPos);
+    const isPriorMissing = !dp.hasUpgradedFromLr && (dp.status === 'archived' || (currPathPos !== -1 && pos < currPathPos));
     if (isPriorMissing) {
       rows.push(`
         <div class="branch-stage-row is-missing">
@@ -175,7 +216,7 @@ function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) 
     }
 
     const projStart = projectedCursor;
-    if (projectedCursor) {
+    if (projectedCursor && Number(stMeta.durationDays) > 0) {
       projectedCursor = addDays(projectedCursor, Number(stMeta.durationDays));
     }
     rows.push(`
@@ -211,11 +252,14 @@ function renderBranchStageTimelineHTML(dp, sortedStageHistory, protocol, today) 
 export function renderPatientProfileView(container, dp, ctx) {
   if (!dp) return;
   const p = dp.patient;
+  const protoMap = ctx.protocols && Object.keys(ctx.protocols).length > 0 ? ctx.protocols : ctx.protocol;
+  const patientProto = dp.protocol || getPatientProtocol(p, protoMap);
   const today = todayStr();
   const collapsed = ctx.uiState.collapsedSections || {};
   const isCollapsed = (sec) => Boolean(collapsed[sec]);
 
   const sexLabel = p.sex === 'M' ? '男' : (p.sex === 'F' ? '女' : '—');
+  const phoneClean = String(p.phone || '').trim();
   const sortedMeasurements = (p.measurements || [])
     .map((m, idx) => ({ m, idx }))
     .sort((a, b) => String(b.m.date || '').localeCompare(String(a.m.date || '')));
@@ -237,12 +281,58 @@ export function renderPatientProfileView(container, dp, ctx) {
   const diag = p.diagnosis || {};
   const hasDiag = Boolean(diag.immunophenotype || diag.riskGroup || diag.fusionGenes || diag.karyotype || diag.cnsStatus);
 
-  // F1 柔红霉素（DNR）累积剂量卡片
   const dnr = dp.dnrSummary;
   const isOverDnr = dnr.executedMgM2 > dnr.limitMgM2;
 
+  // 按方案自适应入组与路径配置 KV 行
+  let treatMetaRowsHTML = `
+    <div class="kv-row"><span class="kv-label">当前执行方案</span><span class="kv-val"><strong>${esc(patientProto?.name || dp.protocolShortName)}</strong></span></div>
+    <div class="kv-row"><span class="kv-label">入组日期</span><span class="kv-val"><span class="nowrap-date">${esc(p.enrollDate)}</span>（第 ${dp.enrollDay ?? '—'} 天）</span></div>
+  `;
+  if (p.protocolId === LR_PROTOCOL_ID) {
+    const m2Text = p.protocolOptions?.lrMaint2Mode === 'reduced' ? '减强维持 2（4 周期 = 32 周）' : '标准维持 2（9 周期 = 72 周）';
+    const b2Text = p.protocolOptions?.lrDidSecondBlina === false ? '不开展（后续不可省略再诱导2）' : '开展 / 计划开展';
+    treatMetaRowsHTML += `
+      <div class="kv-row"><span class="kv-label">第 2 次 Blina-14</span><span class="kv-val">${esc(b2Text)}</span></div>
+      <div class="kv-row"><span class="kv-label">维持治疗 2 模式</span><span class="kv-val">${esc(m2Text)}</span></div>
+    `;
+  } else if (p.protocolId === TALL_PROTOCOL_ID) {
+    const tSubText = isTallEtpPatient(p) ? 'ETP / near-ETP 主线' : 'non-ETP 主线';
+    const brMap = { das: 'D46<0.01% · CAT+达沙替尼', hht_a: 'D46≥0.01% · HHT A组 (1 mg/m²)', hht_b: 'D46≥0.01% · HHT B组 (2 mg/m²)' };
+    const d46Text = isTallEtpPatient(p) ? '不适用（ETP主线）' : (brMap[p.protocolOptions?.tNonEtpD46Branch] || '待 D46 分流');
+    treatMetaRowsHTML += `
+      <div class="kv-row"><span class="kv-label">T-ALL 分型主线</span><span class="kv-val">${esc(tSubText)}</span></div>
+      <div class="kv-row"><span class="kv-label">non-ETP D46 分流</span><span class="kv-val">${esc(d46Text)}</span></div>
+    `;
+  } else {
+    treatMetaRowsHTML += `
+      <div class="kv-row"><span class="kv-label">是否随机</span><span class="kv-val">${p.randomized === true ? '是（随机分支）' : (p.randomized === false ? '否（非随机分支）' : '未到决策点')}</span></div>
+      <div class="kv-row"><span class="kv-label">随机分组</span><span class="kv-val">${p.arm ? `${esc(p.arm)}组` : '—'}</span></div>
+    `;
+  }
+
+  const transitionsHTML = dp.hasUpgradedFromLr ? `
+    <div class="sub-header">
+      <span>方案升级转换轨迹（${p.protocolTransitions.length}）</span>
+    </div>
+    <div class="record-list">
+      ${p.protocolTransitions.map((tr) => {
+        const fromSt = resolveStageMeta(tr.fromStageId, tr.fromProtocolId, p, protoMap)?.name || tr.fromStageId;
+        const toSt = resolveStageMeta(tr.toStageId, tr.toProtocolId, p, protoMap)?.name || tr.toStageId;
+        return `
+          <div class="record-item">
+            <div class="record-main">
+              <div class="record-title">低危 B-ALL（${esc(fromSt)}） → 中高危 B-ALL（${esc(toSt)}）</div>
+              <div class="record-meta"><span class="nowrap-date">${esc(tr.date)}</span> · ${esc(tr.reason)}</div>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  ` : '';
+
   container.innerHTML = `
-    <!-- F1 顶部柔红霉素（DNR）累积剂量进度条 -->
+    <!-- 顶部柔红霉素（DNR）累积剂量进度条 -->
     <section class="dnr-progress-card" aria-label="柔红霉素累积剂量">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
         <span style="font-size:13.5px;font-weight:750">
@@ -261,7 +351,7 @@ export function renderPatientProfileView(container, dp, ctx) {
       </div>
     </section>
 
-    <!-- F2-1 基本信息与身高体重/BSA -->
+    <!-- 1. 基本信息与身高体重/BSA -->
     <section class="section-card ${isCollapsed('pf_basic') ? 'collapsed' : ''}" data-sec="pf_basic">
       <button type="button" class="section-header" data-sec-toggle="pf_basic">
         <span>基本信息与体表面积</span>
@@ -273,13 +363,15 @@ export function renderPatientProfileView(container, dp, ctx) {
       <div class="section-body">
         <div class="kv-list">
           <div class="kv-row"><span class="kv-label">姓名缩写</span><span class="kv-val">${esc(p.initials)}</span></div>
+          <div class="kv-row"><span class="kv-label">所属方案</span><span class="kv-val"><span class="proto-tag-pill" style="border-color:${esc(dp.protocolAccentColor)};color:${esc(dp.protocolAccentColor)}">${esc(dp.protocolShortName)}</span></span></div>
           <div class="kv-row"><span class="kv-label">住院号</span><span class="kv-val">${esc(p.mrn)}</span></div>
           <div class="kv-row"><span class="kv-label">性别</span><span class="kv-val">${sexLabel}（${esc(p.sex)}）</span></div>
           <div class="kv-row"><span class="kv-label">出生日期 / 年龄</span><span class="kv-val"><span class="nowrap-date">${esc(p.birthDate)}</span>（${esc(dp.ageText)}${dp.ageMonths !== null ? ` · ${dp.ageMonths}月龄` : ''}）</span></div>
+          <div class="kv-row"><span class="kv-label">家属联系电话</span><span class="kv-val">${phoneClean ? `<a href="tel:${esc(phoneClean)}" class="phone-call-pill">📞 ${esc(phoneClean)}</a>` : '<span style="color:var(--text-tertiary)">未填写</span>'}</span></div>
           <div class="kv-row"><span class="kv-label">体表面积 (Mosteller)</span><span class="kv-val">${dp.bsaText ? `<strong>${esc(dp.bsaText)} m²</strong>` : '待录入身高体重'}</span></div>
         </div>
         <div style="margin-top:8px;display:flex;justify-content:flex-end">
-          <button type="button" class="btn btn-soft btn-xs" id="edit-basic-btn">编辑基本信息</button>
+          <button type="button" class="btn btn-soft btn-xs" id="edit-basic-btn">编辑基本信息 / 电话</button>
         </div>
 
         <div class="sub-header">
@@ -311,7 +403,7 @@ export function renderPatientProfileView(container, dp, ctx) {
       </div>
     </section>
 
-    <!-- F2-2 诊断信息 -->
+    <!-- 2. 诊断信息 -->
     <section class="section-card ${isCollapsed('pf_diag') ? 'collapsed' : ''}" data-sec="pf_diag">
       <button type="button" class="section-header" data-sec-toggle="pf_diag">
         <span>诊断信息</span>
@@ -324,7 +416,7 @@ export function renderPatientProfileView(container, dp, ctx) {
         <div class="kv-list">
           <div class="kv-row"><span class="kv-label">免疫分型</span><span class="kv-val">${esc(diag.immunophenotype || '—')}</span></div>
           <div class="kv-row"><span class="kv-label">危险度分组</span><span class="kv-val">${esc(diag.riskGroup || '—')}</span></div>
-          <div class="kv-row"><span class="kv-label">融合基因</span><span class="kv-val">${esc(diag.fusionGenes || '—')}</span></div>
+          <div class="kv-row"><span class="kv-label">融合基因 / 突变</span><span class="kv-val">${esc(diag.fusionGenes || '—')}</span></div>
           <div class="kv-row"><span class="kv-label">染色体核型</span><span class="kv-val">${esc(diag.karyotype || '—')}</span></div>
           <div class="kv-row"><span class="kv-label">CNS 状态</span><span class="kv-val">${esc(diag.cnsStatus || '—')}</span></div>
         </div>
@@ -335,7 +427,7 @@ export function renderPatientProfileView(container, dp, ctx) {
       </div>
     </section>
 
-    <!-- F2-3 疗效评估（MRD / 骨髓） -->
+    <!-- 3. 疗效评估（MRD / 骨髓） -->
     <section class="section-card ${isCollapsed('pf_efficacy') ? 'collapsed' : ''}" data-sec="pf_efficacy">
       <button type="button" class="section-header" data-sec-toggle="pf_efficacy">
         <span>疗效评估（MRD / 骨髓）</span>
@@ -349,7 +441,7 @@ export function renderPatientProfileView(container, dp, ctx) {
           <span>MRD 转阴趋势与记录（${sortedMrd.length}）</span>
           <button type="button" class="btn btn-soft btn-xs" id="add-mrd-btn">+ 新增 MRD</button>
         </div>
-        ${renderMrdTrendStripHTML(p.mrd || [], ctx.protocol)}
+        ${renderMrdTrendStripHTML(p.mrd || [], patientProto)}
         ${sortedMrd.length === 0
           ? `<div style="font-size:12.5px;color:var(--text-tertiary)">暂无 MRD 记录</div>`
           : `<div class="record-list">
@@ -362,7 +454,7 @@ export function renderPatientProfileView(container, dp, ctx) {
                       <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
                         <span class="badge ${m.method === 'NGS' ? 'badge-inpatient' : 'badge-outpatient'}">${esc(mBadge)}</span>
                         <span class="record-title" style="color:${isNeg ? 'var(--green)' : 'var(--red)'}">${esc(m.value)}</span>
-                        <span style="font-size:12.5px;color:var(--text-secondary)">· ${esc(formatTimepoint(m.timepoint, ctx.protocol, 'MRD检测'))}</span>
+                        <span style="font-size:12.5px;color:var(--text-secondary)">· ${esc(formatTimepoint(m.timepoint, protoMap, p, 'MRD检测'))}</span>
                       </div>
                       <div class="record-meta"><span class="nowrap-date">${esc(m.date)}</span>${m.note ? ` · ${esc(m.note)}` : ''}</div>
                     </div>
@@ -386,7 +478,7 @@ export function renderPatientProfileView(container, dp, ctx) {
               ${sortedBm.map((b) => `
                 <div class="record-item">
                   <div class="record-main">
-                    <div class="record-title">${esc(b.result)} <span style="font-weight:400;color:var(--text-secondary)">· ${esc(formatTimepoint(b.timepoint, ctx.protocol, '骨髓形态'))}</span></div>
+                    <div class="record-title">${esc(b.result)} <span style="font-weight:400;color:var(--text-secondary)">· ${esc(formatTimepoint(b.timepoint, protoMap, p, '骨髓形态'))}</span></div>
                     <div class="record-meta"><span class="nowrap-date">${esc(b.date)}</span>${b.note ? ` · ${esc(b.note)}` : ''}</div>
                   </div>
                   <div class="record-actions">
@@ -400,10 +492,10 @@ export function renderPatientProfileView(container, dp, ctx) {
       </div>
     </section>
 
-    <!-- F2-4 常规化验表（异常高亮） -->
+    <!-- 4. 全程化验表（17项标准指标 + 自定义项 + 离线智能导入） -->
     <section class="section-card ${isCollapsed('pf_labs') ? 'collapsed' : ''}" data-sec="pf_labs">
       <button type="button" class="section-header" data-sec-toggle="pf_labs">
-        <span>常规化验记录</span>
+        <span>全程化验记录（17项+自定义）</span>
         <span class="section-header-right">
           <span>共 ${sortedLabs.length} 次</span>
           <span class="chevron">▾</span>
@@ -411,8 +503,11 @@ export function renderPatientProfileView(container, dp, ctx) {
       </button>
       <div class="section-body">
         <div class="sub-header" style="margin-top:10px">
-          <span>全程血象趋势与化验记录（异常值自动高亮）</span>
-          <button type="button" class="btn btn-soft btn-xs" id="add-lab-btn">+ 新增化验</button>
+          <span>全程血象趋势与化验（异常自动高亮）</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-primary btn-xs" id="smart-lab-btn">✨ 智能导入</button>
+            <button type="button" class="btn btn-soft btn-xs" id="add-lab-btn">+ 手动新增</button>
+          </div>
         </div>
         ${renderAncPltTrendSvgHTML(p.labs || [], { maxPoints: 8 })}
         ${sortedLabs.length === 0
@@ -423,42 +518,48 @@ export function renderPatientProfileView(container, dp, ctx) {
                 <thead>
                   <tr>
                     <th>日期</th>
-                    ${LAB_FIELDS.map((f) => `<th>${esc(f.label)}<span class="th-unit">${esc(f.shortUnit)}</span></th>`).join('')}
+                    ${LAB_FIELDS.map((f) => `<th>${esc(f.short)}<span class="th-unit">${esc(f.shortUnit)}</span></th>`).join('')}
+                    <th>自定义项</th>
                     <th>备注</th>
                     <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${sortedLabs.map((l) => `
-                    <tr>
-                      <td style="font-weight:600" class="nowrap-date">${esc(l.date.slice(5))}</td>
-                      ${LAB_FIELDS.map((f) => {
-                        const val = l[f.key];
-                        const chk = checkLabAbnormal(f.key, val);
-                        const cls = chk.level === 'critical' ? 'lab-abnormal' : (chk.level === 'warn' ? 'lab-warn' : '');
-                        const text = val === null || val === undefined || val === '' ? '—' : `${val}${chk.arrow}`;
-                        return `<td class="${cls}" title="${esc(chk.reason || `${f.fullLabel} (${f.unit})`)}">${esc(text)}</td>`;
-                      }).join('')}
-                      <td style="color:var(--text-secondary);max-width:120px;overflow:hidden;text-overflow:ellipsis">${esc(l.note || '—')}</td>
-                      <td>
-                        <button type="button" style="color:var(--accent);font-weight:600;margin-right:4px" data-edit-lab="${esc(l.id)}">改</button>
-                        <button type="button" style="color:var(--red);font-weight:600" data-del-lab="${esc(l.id)}">删</button>
-                      </td>
-                    </tr>
-                  `).join('')}
+                  ${sortedLabs.map((l) => {
+                    const customSummary = Array.isArray(l.customItems) && l.customItems.length > 0
+                      ? l.customItems.map((ci) => `${ci.name}:${ci.value}${ci.unit ? ci.unit : ''}${ci.flag && ci.flag !== 'N' ? ci.flag : ''}`).join('；')
+                      : '—';
+                    return `
+                      <tr>
+                        <td style="font-weight:600" class="nowrap-date">${esc(l.date.slice(5))}</td>
+                        ${LAB_FIELDS.map((f) => {
+                          const val = l[f.key];
+                          const chk = checkLabAbnormal(f.key, val);
+                          const cls = chk.level === 'critical' ? 'lab-abnormal' : (chk.level === 'warn' ? 'lab-warn' : '');
+                          const text = val === null || val === undefined || val === '' ? '—' : `${val}${chk.arrow}`;
+                          return `<td class="${cls}" title="${esc(chk.reason || `${f.fullLabel} (${f.unit})`)}">${esc(text)}</td>`;
+                        }).join('')}
+                        <td style="font-size:11.5px;color:var(--text-secondary);max-width:160px;overflow:hidden;text-overflow:ellipsis" title="${esc(customSummary)}">${esc(customSummary)}</td>
+                        <td style="color:var(--text-secondary);max-width:120px;overflow:hidden;text-overflow:ellipsis">${esc(l.note || '—')}</td>
+                        <td>
+                          <button type="button" style="color:var(--accent);font-weight:600;margin-right:4px" data-edit-lab="${esc(l.id)}">改</button>
+                          <button type="button" style="color:var(--red);font-weight:600" data-del-lab="${esc(l.id)}">删</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
                 </tbody>
               </table>
             </div>
             <div style="font-size:11px;color:var(--text-tertiary);margin-top:5px;line-height:1.4">
-              单位：WBC/ANC/PLT ×10⁹/L，Hb g/L，ALT/AST U/L，TBil/Cr μmol/L<br>
-              危急红标：ANC&lt;0.5、PLT&lt;20、Hb&lt;60、ALT&gt;200、AST&gt;200、TBil&gt;51、Cr&gt;88
+              左右滑动查看全部 17 项标准指标（血常规/肝肾功/电解质/白蛋白/CRP/降钙素原PCT/Fib/D-二聚体）及自定义扩展项。
             </div>
           `
         }
       </div>
     </section>
 
-    <!-- F2-5 治疗阶段与开始时间（全路径修改与 subStarts） -->
+    <!-- 5. 治疗阶段与开始时间（全路径修改、跨方案历史与 subStarts） -->
     <section class="section-card ${isCollapsed('pf_timeline') ? 'collapsed' : ''}" data-sec="pf_timeline">
       <button type="button" class="section-header" data-sec-toggle="pf_timeline">
         <span>治疗阶段与开始时间</span>
@@ -472,14 +573,14 @@ export function renderPatientProfileView(container, dp, ctx) {
           <span>分支阶段路径（${esc(dp.branchLabel)}）</span>
           <button type="button" class="btn btn-soft btn-xs" id="add-sh-btn">+ 手动新增阶段</button>
         </div>
-        ${renderBranchStageTimelineHTML(dp, sortedStageHistory, ctx.protocol, today)}
+        ${renderBranchStageTimelineHTML(dp, sortedStageHistory, protoMap, patientProto, today)}
       </div>
     </section>
 
-    <!-- F2-6 治疗分组与住院记录 + 综合备注 -->
+    <!-- 6. 入组路径配置 · 方案升级记录 · 住院记录 · 综合备注 -->
     <section class="section-card ${isCollapsed('pf_adm') ? 'collapsed' : ''}" data-sec="pf_adm">
       <button type="button" class="section-header" data-sec-toggle="pf_adm">
-        <span>入组分组 · 住院记录 · 综合备注</span>
+        <span>入组路径 · 住院记录 · 综合备注</span>
         <span class="section-header-right">
           <span>入组第 ${dp.enrollDay ?? '—'} 天</span>
           <span class="chevron">▾</span>
@@ -487,13 +588,17 @@ export function renderPatientProfileView(container, dp, ctx) {
       </button>
       <div class="section-body">
         <div class="kv-list">
-          <div class="kv-row"><span class="kv-label">入组日期</span><span class="kv-val"><span class="nowrap-date">${esc(p.enrollDate)}</span>（第 ${dp.enrollDay ?? '—'} 天）</span></div>
-          <div class="kv-row"><span class="kv-label">是否随机</span><span class="kv-val">${p.randomized === true ? '是（随机分支）' : (p.randomized === false ? '否（非随机分支）' : '未到决策点')}</span></div>
-          <div class="kv-row"><span class="kv-label">随机分组</span><span class="kv-val">${p.arm ? `${esc(p.arm)}组` : '—'}</span></div>
+          ${treatMetaRowsHTML}
         </div>
-        <div style="margin-top:8px;display:flex;justify-content:flex-end">
-          <button type="button" class="btn btn-soft btn-xs" id="edit-treat-meta-btn">编辑入组/分组</button>
+        <div style="margin-top:8px;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+          ${p.protocolId === LR_PROTOCOL_ID && dp.canUpgradeToIhr && dp.status !== 'archived'
+            ? `<button type="button" class="btn btn-soft btn-xs" id="pf-lr-upgrade-btn" style="color:var(--amber);background:var(--amber-soft);font-weight:700">转入中高危 B-ALL 方案</button>`
+            : ''
+          }
+          <button type="button" class="btn btn-soft btn-xs" id="edit-treat-meta-btn">编辑入组/路径配置</button>
         </div>
+
+        ${transitionsHTML}
 
         <div class="sub-header">
           <span>住院记录（${sortedAdmissions.length}）</span>
@@ -539,7 +644,7 @@ export function renderPatientProfileView(container, dp, ctx) {
       </div>
     </section>
 
-    <!-- F2-7 底部独立危险操作区 -->
+    <!-- 7. 底部独立危险操作区 -->
     <section class="danger-zone-card" aria-label="危险操作区">
       <div style="font-size:12px;color:var(--text-tertiary);margin-bottom:8px;text-align:center">
         危险操作：永久删除后无法恢复，删除前建议在「设置」中导出 JSON 备份
@@ -548,7 +653,6 @@ export function renderPatientProfileView(container, dp, ctx) {
     </section>
   `;
 
-  // 折叠切换
   container.querySelectorAll('[data-sec-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const sec = btn.getAttribute('data-sec-toggle');
@@ -558,7 +662,6 @@ export function renderPatientProfileView(container, dp, ctx) {
     });
   });
 
-  // 基本信息与身高体重
   container.querySelector('#edit-basic-btn')?.addEventListener('click', () => openEditBasicModal(p, ctx));
   container.querySelector('#add-meas-btn')?.addEventListener('click', () => openMeasurementModal(p, null, ctx));
   container.querySelectorAll('[data-edit-meas]').forEach((b) => {
@@ -569,23 +672,21 @@ export function renderPatientProfileView(container, dp, ctx) {
       if (!(await confirmDialog({ title: '删除该条记录？', message: '删除后将按剩余最近身高体重自动同步当前阶段未用药剂量，是否确认？', confirmText: '删除', danger: true }))) return;
       const next = clonePatient(p);
       next.measurements.splice(Number(b.getAttribute('data-del-meas')), 1);
-      syncOpenChemoPlansWithMeasurements(next, ctx.protocol, todayStr());
+      syncOpenChemoPlansWithMeasurements(next, protoMap, todayStr());
       next.updatedAt = nowISO();
       if (await ctx.savePatient(next)) showToast('已删除并同步当前阶段剂量基准');
     });
   });
 
-  // 诊断
   container.querySelector('#edit-diag-btn')?.addEventListener('click', () => openDiagnosisModal(p, ctx));
   container.querySelector('#clear-diag-btn')?.addEventListener('click', async () => {
-    if (!(await confirmDialog({ title: '清空诊断信息？', message: '将清空当前填写的五项诊断字段。', confirmText: '清空', danger: true }))) return;
+    if (!(await confirmDialog({ title: '清空诊断信息？', message: '将清空当前填写的诊断字段。', confirmText: '清空', danger: true }))) return;
     const next = clonePatient(p);
-    next.diagnosis = { immunophenotype: '', riskGroup: '', fusionGenes: '', karyotype: '', cnsStatus: '' };
+    next.diagnosis = { ...next.diagnosis, immunophenotype: '', riskGroup: '', fusionGenes: '', karyotype: '', cnsStatus: '' };
     next.updatedAt = nowISO();
     if (await ctx.savePatient(next)) showToast('已清空诊断信息');
   });
 
-  // 疗效 MRD & 骨髓
   container.querySelector('#add-mrd-btn')?.addEventListener('click', () => openMrdModal(p, null, ctx));
   container.querySelectorAll('[data-edit-mrd]').forEach((b) => {
     b.addEventListener('click', () => openMrdModal(p, b.getAttribute('data-edit-mrd'), ctx));
@@ -616,7 +717,8 @@ export function renderPatientProfileView(container, dp, ctx) {
     });
   });
 
-  // 常规化验
+  // 常规化验（智能导入 & 手动新增）
+  container.querySelector('#smart-lab-btn')?.addEventListener('click', () => openSmartLabImportModal(p, ctx));
   container.querySelector('#add-lab-btn')?.addEventListener('click', () => openLabModal(p, null, ctx));
   container.querySelectorAll('[data-edit-lab]').forEach((b) => {
     b.addEventListener('click', () => openLabModal(p, b.getAttribute('data-edit-lab'), ctx));
@@ -632,7 +734,6 @@ export function renderPatientProfileView(container, dp, ctx) {
     });
   });
 
-  // 治疗阶段与开始时间、阶段档案查阅、补录前序阶段、subStarts
   container.querySelector('#add-sh-btn')?.addEventListener('click', () => openStageHistoryModal(p, null, ctx));
   container.querySelectorAll('[data-arch-sh]').forEach((b) => {
     b.addEventListener('click', () => openStageArchiveModal(p, Number(b.getAttribute('data-arch-sh')), ctx));
@@ -644,7 +745,7 @@ export function renderPatientProfileView(container, dp, ctx) {
     b.addEventListener('click', () => {
       const idx = Number(b.getAttribute('data-substarts-sh'));
       const sh = sortedStageHistory[idx];
-      const st = sh ? ctx.protocol.stagesById[sh.stageId] : null;
+      const st = sh ? resolveStageMeta(sh.stageId, sh.protocolId, p, protoMap, sh.stageName) : null;
       if (sh && st) openSubStartsModal(p, idx, st, ctx);
     });
   });
@@ -652,7 +753,7 @@ export function renderPatientProfileView(container, dp, ctx) {
   container.querySelectorAll('[data-backfill-stage]').forEach((b) => {
     b.addEventListener('click', () => {
       const sid = b.getAttribute('data-backfill-stage');
-      const st = ctx.protocol.stagesById[sid];
+      const st = patientProto?.stagesById?.[sid];
       if (!st) return;
       const stdDur = Number(st.durationDays) || 14;
 
@@ -672,11 +773,12 @@ export function renderPatientProfileView(container, dp, ctx) {
       }
       if (!nextRecorded && dp.currentStageEntry) nextRecorded = dp.currentStageEntry;
 
+      const firstSid = patientProto?.stages?.[0]?.id || 'pvdl';
       let defaultStart;
       let defaultEnd;
       if (nextRecorded && nextRecorded.startDate) {
         defaultEnd = addDays(nextRecorded.startDate, -1);
-        defaultStart = (sid === 'pvdl' && p.enrollDate && diffDays(p.enrollDate, defaultEnd) >= 0)
+        defaultStart = (sid === firstSid && p.enrollDate && diffDays(p.enrollDate, defaultEnd) >= 0)
           ? p.enrollDate
           : addDays(nextRecorded.startDate, -stdDur);
         if (prevRecorded && prevRecorded.endDate) {
@@ -687,7 +789,7 @@ export function renderPatientProfileView(container, dp, ctx) {
         }
         if (diffDays(defaultStart, defaultEnd) < 0) defaultEnd = defaultStart;
       } else {
-        defaultStart = sid === 'pvdl' && p.enrollDate ? p.enrollDate : addDays(today, -stdDur);
+        defaultStart = sid === firstSid && p.enrollDate ? p.enrollDate : addDays(today, -stdDur);
         defaultEnd = addDays(defaultStart, stdDur - 1);
       }
 
@@ -734,7 +836,9 @@ export function renderPatientProfileView(container, dp, ctx) {
     });
   });
 
-  // 住院与综合备注
+  container.querySelector('#pf-lr-upgrade-btn')?.addEventListener('click', () => {
+    openLrUpgradeModal(p, ctx, dp.lrUpgradeAlert);
+  });
   container.querySelector('#edit-treat-meta-btn')?.addEventListener('click', () => openTreatmentMetaModal(p, ctx));
   container.querySelector('#add-adm-btn')?.addEventListener('click', () => openAdmissionModal(p, null, ctx, 'full'));
   container.querySelectorAll('[data-edit-adm]').forEach((b) => {
@@ -760,7 +864,6 @@ export function renderPatientProfileView(container, dp, ctx) {
     if (await ctx.savePatient(next)) showToast('已清空备注');
   });
 
-  // 删除患者
   container.querySelector('#act-delete-patient-btn')?.addEventListener('click', async () => {
     const ok = await confirmDialog({
       title: '确认删除患者？',

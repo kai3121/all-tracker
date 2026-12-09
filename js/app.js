@@ -1,7 +1,17 @@
-// 应用主入口与状态路由控制器（v4.0 临床查房深度升级版：含 v1/v2/v3→v4 无损自动迁移、14天备份红点、治疗主页+三子页路由、跨午夜自动重算与 SW 新版提示）
-import { PROTOCOL_VERSION, nowISO } from './constants.js';
+// 应用主入口与状态路由控制器（v5.0 三方案全量临床升级版：支持 I/HR B-ALL + 低危 B-ALL + T-ALL 顶部切换栏、v1–v4→v5 无损自动迁移、14天备份红点与 SW 新版提示）
+import {
+  PROTOCOL_VERSION,
+  PROTOCOL_REGISTRY,
+  PROTOCOL_META_BY_ID,
+  DEFAULT_PROTOCOL_ID,
+  nowISO
+} from './constants.js';
 import {
   requestPersistentStorage,
+  loadAllRawProtocols,
+  emptyV5ProtocolOverrides,
+  isValidV5ProtocolOverrides,
+  migrateProtocolOverridesToV5,
   getAllPatients,
   putPatient,
   replaceAllPatients,
@@ -13,12 +23,10 @@ import {
   clearAllAppData
 } from './db.js';
 import {
-  mergeProtocol,
+  mergeAllProtocols,
   derivePatient,
   todayStr,
-  migratePatientToV4,
-  migrateProtocolOverridesToV4,
-  isValidCompatibleProtocolOverrides,
+  migratePatientToV5,
   checkBackupStatus
 } from './derive.js';
 import { esc, confirmDialog, showToast } from './ui.js';
@@ -33,10 +41,6 @@ import { renderCalendarView } from './views/calendar.js';
 import { renderPatientsView } from './views/patients.js';
 import { renderSettingsView } from './views/settings.js';
 
-function emptyProtocolOverrides() {
-  return { protocolVersion: PROTOCOL_VERSION, stages: {} };
-}
-
 const SUBPAGE_TITLES = {
   chemo: '化疗临床执行矩阵',
   complications: '并发症与相关治疗',
@@ -44,9 +48,10 @@ const SUBPAGE_TITLES = {
 };
 
 const state = {
-  rawProtocol: null,
-  protocolOverrides: emptyProtocolOverrides(),
-  protocol: null,
+  rawProtocols: {},
+  protocols: {},
+  activeProtocolId: DEFAULT_PROTOCOL_ID,
+  protocolOverrides: emptyV5ProtocolOverrides(),
   patients: [],
   derivedPatients: [],
   lastComputedDate: '',
@@ -63,6 +68,7 @@ const state = {
     expandHomeReminders: false,
     patientsSeg: 'inpatient',
     patientsQuery: '',
+    listProtocolFilter: 'all',
     collapsedSections: {}
   }
 };
@@ -76,13 +82,87 @@ function applyThemeToDOM(theme) {
   }
 }
 
+function hasAnyCustomOverrides(v5Overrides) {
+  if (!isValidV5ProtocolOverrides(v5Overrides)) return false;
+  for (const bucket of Object.values(v5Overrides.byProtocol || {})) {
+    if (bucket?.stages && Object.keys(bucket.stages).length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function recomputeDerived() {
-  if (!state.rawProtocol) return;
-  state.protocol = mergeProtocol(state.rawProtocol, state.protocolOverrides);
+  if (!state.rawProtocols || Object.keys(state.rawProtocols).length === 0) return;
+  state.protocols = mergeAllProtocols(state.rawProtocols, state.protocolOverrides);
+  if (!state.protocols[state.activeProtocolId]) {
+    state.activeProtocolId = DEFAULT_PROTOCOL_ID;
+  }
   const today = todayStr();
   state.lastComputedDate = today;
-  state.derivedPatients = state.patients.map((p) => derivePatient(p, state.protocol, today));
+  state.derivedPatients = state.patients.map((p) => derivePatient(p, state.protocols, today));
   state.backupStatus = checkBackupStatus(state.patients.length, state.lastBackupAt, today);
+}
+
+function buildProtocolSwitcherBarHTML() {
+  const isListFilterTab = state.activeTab === 'patients' || state.activeTab === 'calendar';
+  const activeCountByProto = {};
+  let totalActive = 0;
+  for (const reg of PROTOCOL_REGISTRY) {
+    activeCountByProto[reg.id] = 0;
+  }
+  for (const dp of state.derivedPatients) {
+    if (dp.status !== 'archived') {
+      activeCountByProto[dp.protocolId] = (activeCountByProto[dp.protocolId] || 0) + 1;
+      totalActive += 1;
+    }
+  }
+
+  const pills = [];
+  if (isListFilterTab) {
+    const curFilter = state.uiState.listProtocolFilter || 'all';
+    pills.push(`
+      <button type="button" class="proto-pill ${curFilter === 'all' ? 'active' : ''}" data-list-proto="all">
+        <span>全部</span>
+        <span class="proto-pill-cnt">${totalActive}</span>
+      </button>
+    `);
+    for (const reg of PROTOCOL_REGISTRY) {
+      const proto = state.protocols[reg.id];
+      const label = proto?.tabLabel || reg.tabLabel;
+      const cnt = activeCountByProto[reg.id] || 0;
+      const isAct = curFilter === reg.id;
+      pills.push(`
+        <button type="button" class="proto-pill ${isAct ? 'active' : ''}" data-list-proto="${esc(reg.id)}" data-accent="${esc(reg.key)}">
+          <span class="proto-dot" style="background:${esc(proto?.accentColor || reg.accentColor)}"></span>
+          <span>${esc(label)}</span>
+          <span class="proto-pill-cnt">${cnt}</span>
+        </button>
+      `);
+    }
+  } else {
+    for (const reg of PROTOCOL_REGISTRY) {
+      const proto = state.protocols[reg.id];
+      const label = proto?.tabLabel || reg.tabLabel;
+      const cnt = activeCountByProto[reg.id] || 0;
+      const isAct = state.activeProtocolId === reg.id;
+      pills.push(`
+        <button type="button" class="proto-pill ${isAct ? 'active' : ''}" data-switch-proto="${esc(reg.id)}" data-accent="${esc(reg.key)}">
+          <span class="proto-dot" style="background:${esc(proto?.accentColor || reg.accentColor)}"></span>
+          <span>${esc(label)}</span>
+          <span class="proto-pill-cnt">${cnt}</span>
+        </button>
+      `);
+    }
+  }
+
+  return `
+    <div class="proto-switch-wrap">
+      <div class="proto-switch-bar" role="tablist" aria-label="治疗方案切换">
+        ${pills.join('')}
+      </div>
+    </div>
+  `;
 }
 
 function renderHeader(ctx) {
@@ -100,6 +180,7 @@ function renderHeader(ctx) {
 
   if (state.detailPatientId && state.detailSubpage) {
     tabbarEl?.classList.add('hidden');
+    const dp = state.derivedPatients.find((x) => x.id === state.detailPatientId);
     const subTitle = SUBPAGE_TITLES[state.detailSubpage] || '患者子页';
     headerEl.innerHTML = `
       <div class="nav-inner">
@@ -114,7 +195,7 @@ function renderHeader(ctx) {
       ${swBannerHTML}
     `;
     headerEl.querySelector('#nav-sub-back-btn')?.addEventListener('click', () => ctx.closePatientSubpage());
-    headerEl.querySelector('#nav-quick-ref-btn')?.addEventListener('click', () => ctx.openQuickRef());
+    headerEl.querySelector('#nav-quick-ref-btn')?.addEventListener('click', () => ctx.openQuickRef(dp?.protocolId));
     headerEl.querySelector('#global-sw-refresh-btn')?.addEventListener('click', () => ctx.applySwUpdate());
     return;
   }
@@ -136,20 +217,23 @@ function renderHeader(ctx) {
       ${swBannerHTML}
     `;
     headerEl.querySelector('#nav-back-btn')?.addEventListener('click', () => ctx.goBack());
-    headerEl.querySelector('#nav-quick-ref-btn')?.addEventListener('click', () => ctx.openQuickRef());
+    headerEl.querySelector('#nav-quick-ref-btn')?.addEventListener('click', () => ctx.openQuickRef(dp?.protocolId));
     headerEl.querySelector('#global-sw-refresh-btn')?.addEventListener('click', () => ctx.applySwUpdate());
     return;
   }
 
   tabbarEl?.classList.remove('hidden');
+  const activeProto = state.protocols[state.activeProtocolId];
   const titles = {
-    home: state.protocol?.name || 'CCCG-I/HR-B-ALL-2025',
+    home: activeProto?.name || 'CCCG-ALL-2025',
     calendar: '随访与治疗日历',
     patients: '患者查房与随访',
     settings: '设置与数据'
   };
 
   const showNewBtn = state.activeTab === 'home' || state.activeTab === 'patients';
+  const protoBarHTML = buildProtocolSwitcherBarHTML();
+
   headerEl.innerHTML = `
     <div class="nav-inner">
       <div class="nav-side">
@@ -160,11 +244,36 @@ function renderHeader(ctx) {
         ${showNewBtn ? `<button type="button" class="nav-btn" id="nav-new-patient-btn" style="font-weight:650">+ 新建</button>` : ''}
       </div>
     </div>
+    ${protoBarHTML}
     ${swBannerHTML}
   `;
-  headerEl.querySelector('#nav-quick-ref-btn')?.addEventListener('click', () => ctx.openQuickRef());
-  headerEl.querySelector('#nav-new-patient-btn')?.addEventListener('click', () => ctx.openNewPatient());
+  headerEl.querySelector('#nav-quick-ref-btn')?.addEventListener('click', () => {
+    const presetPid = (state.activeTab === 'patients' || state.activeTab === 'calendar') && state.uiState.listProtocolFilter !== 'all'
+      ? state.uiState.listProtocolFilter
+      : state.activeProtocolId;
+    ctx.openQuickRef(presetPid);
+  });
+  headerEl.querySelector('#nav-new-patient-btn')?.addEventListener('click', () => {
+    const presetPid = state.activeTab === 'patients' && state.uiState.listProtocolFilter !== 'all'
+      ? state.uiState.listProtocolFilter
+      : state.activeProtocolId;
+    ctx.openNewPatient(presetPid);
+  });
   headerEl.querySelector('#global-sw-refresh-btn')?.addEventListener('click', () => ctx.applySwUpdate());
+
+  headerEl.querySelectorAll('[data-switch-proto]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = btn.getAttribute('data-switch-proto');
+      if (pid) ctx.setActiveProtocol(pid);
+    });
+  });
+
+  headerEl.querySelectorAll('[data-list-proto]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = btn.getAttribute('data-list-proto');
+      if (val) ctx.setListProtocolFilter(val);
+    });
+  });
 
   document.querySelectorAll('#app-tabbar .tab-item').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === state.activeTab);
@@ -173,9 +282,12 @@ function renderHeader(ctx) {
 
 function createContext() {
   return {
-    get rawProtocol() { return state.rawProtocol; },
+    get rawProtocols() { return state.rawProtocols; },
+    get protocols() { return state.protocols; },
+    get activeProtocolId() { return state.activeProtocolId; },
+    get rawProtocol() { return state.rawProtocols[state.activeProtocolId] || state.rawProtocols[DEFAULT_PROTOCOL_ID] || null; },
     get protocolOverrides() { return state.protocolOverrides; },
-    get protocol() { return state.protocol; },
+    get protocol() { return state.protocols[state.activeProtocolId] || state.protocols[DEFAULT_PROTOCOL_ID] || null; },
     get derivedPatients() { return state.derivedPatients; },
     get backupStatus() { return state.backupStatus; },
     get uiState() { return state.uiState; },
@@ -183,6 +295,24 @@ function createContext() {
     get swUpdateAvailable() { return state.swUpdateAvailable; },
 
     rerender() {
+      renderApp();
+    },
+
+    async setActiveProtocol(protocolId) {
+      if (!PROTOCOL_META_BY_ID[protocolId] || !state.protocols[protocolId]) return;
+      state.activeProtocolId = protocolId;
+      try {
+        await setSetting('activeProtocolId', protocolId);
+      } catch (_) {}
+      renderApp();
+    },
+
+    setListProtocolFilter(filterVal) {
+      state.uiState.listProtocolFilter = filterVal || 'all';
+      if (filterVal && filterVal !== 'all' && PROTOCOL_META_BY_ID[filterVal] && state.protocols[filterVal]) {
+        state.activeProtocolId = filterVal;
+        setSetting('activeProtocolId', filterVal).catch(() => {});
+      }
       renderApp();
     },
 
@@ -212,12 +342,15 @@ function createContext() {
       renderApp();
     },
 
-    openNewPatient() {
-      openNewPatientModal(this);
+    openNewPatient(presetProtocolId = null) {
+      openNewPatientModal(this, presetProtocolId || state.activeProtocolId);
     },
 
-    openQuickRef() {
-      openProtocolQuickRefModal(state.protocol);
+    openQuickRef(presetProtocolId = null) {
+      const targetPid = (presetProtocolId && state.protocols[presetProtocolId])
+        ? presetProtocolId
+        : state.activeProtocolId;
+      openProtocolQuickRefModal(state.protocols[targetPid], state.protocols, targetPid);
     },
 
     applySwUpdate() {
@@ -268,8 +401,8 @@ function createContext() {
     async loadDemoData() {
       if (state.patients.length > 0) {
         const ok = await confirmDialog({
-          title: '载入演示数据？',
-          message: `将载入 100 例虚构演示患者，会覆盖当前本地保存的 ${state.patients.length} 位患者数据。建议先备份个人数据。`,
+          title: '载入三方案演示数据？',
+          message: `将载入 100 例虚构演示患者（涵盖中高危 B-ALL、低危 B-ALL 及升级转入、T-ALL），会覆盖当前本地保存的 ${state.patients.length} 位患者数据。建议先备份个人数据。`,
           confirmText: '覆盖载入',
           cancelText: '取消'
         });
@@ -279,32 +412,40 @@ function createContext() {
         const res = await fetch('./data/demo-patients.json');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rawList = await res.json();
-        const demoList = (rawList || []).map((p) => migratePatientToV4(p, state.rawProtocol).patient);
+        const demoList = (rawList || []).map((p) => migratePatientToV5(p, state.rawProtocols).patient);
         await replaceAllPatients(demoList);
         state.patients = demoList;
         state.uiState.homeFilter = 'inpatient';
         state.uiState.patientsSeg = 'inpatient';
+        state.uiState.listProtocolFilter = 'all';
         state.detailPatientId = null;
         state.detailSubpage = null;
         recomputeDerived();
         renderApp();
-        showToast(`已载入 ${demoList.length} 例演示数据`);
+        showToast(`已载入 ${demoList.length} 例三方案演示数据`);
       } catch (err) {
         showToast(`载入演示数据失败：${err?.message || ''}`);
       }
     },
 
-    async saveStageOverride(stageId, overrideObj) {
+    async saveStageOverride(stageId, overrideObj, protocolId = state.activeProtocolId) {
       try {
-        const baseStages = isValidCompatibleProtocolOverrides(state.protocolOverrides)
-          ? { ...state.protocolOverrides.stages }
-          : {};
+        const base = isValidV5ProtocolOverrides(state.protocolOverrides)
+          ? state.protocolOverrides
+          : emptyV5ProtocolOverrides();
+        const nextByProto = {};
+        for (const reg of PROTOCOL_REGISTRY) {
+          nextByProto[reg.id] = {
+            stages: { ...(base.byProtocol?.[reg.id]?.stages || {}) }
+          };
+        }
+        if (!nextByProto[protocolId]) {
+          nextByProto[protocolId] = { stages: {} };
+        }
+        nextByProto[protocolId].stages[stageId] = overrideObj;
         const nextOverrides = {
           protocolVersion: PROTOCOL_VERSION,
-          stages: {
-            ...baseStages,
-            [stageId]: overrideObj
-          }
+          byProtocol: nextByProto
         };
         await setSetting('protocolOverrides', nextOverrides);
         state.protocolOverrides = nextOverrides;
@@ -317,20 +458,28 @@ function createContext() {
       }
     },
 
-    async resetSingleStageOverride(stageId) {
+    async resetSingleStageOverride(stageId, protocolId = state.activeProtocolId) {
       try {
-        const baseStages = isValidCompatibleProtocolOverrides(state.protocolOverrides)
-          ? { ...state.protocolOverrides.stages }
-          : {};
-        delete baseStages[stageId];
-        if (Object.keys(baseStages).length === 0) {
-          await deleteSetting('protocolOverrides');
-          state.protocolOverrides = emptyProtocolOverrides();
-        } else {
-          const nextOverrides = {
-            protocolVersion: PROTOCOL_VERSION,
-            stages: baseStages
+        const base = isValidV5ProtocolOverrides(state.protocolOverrides)
+          ? state.protocolOverrides
+          : emptyV5ProtocolOverrides();
+        const nextByProto = {};
+        for (const reg of PROTOCOL_REGISTRY) {
+          nextByProto[reg.id] = {
+            stages: { ...(base.byProtocol?.[reg.id]?.stages || {}) }
           };
+        }
+        if (nextByProto[protocolId]?.stages) {
+          delete nextByProto[protocolId].stages[stageId];
+        }
+        const nextOverrides = {
+          protocolVersion: PROTOCOL_VERSION,
+          byProtocol: nextByProto
+        };
+        if (!hasAnyCustomOverrides(nextOverrides)) {
+          await deleteSetting('protocolOverrides');
+          state.protocolOverrides = emptyV5ProtocolOverrides();
+        } else {
           await setSetting('protocolOverrides', nextOverrides);
           state.protocolOverrides = nextOverrides;
         }
@@ -343,10 +492,33 @@ function createContext() {
       }
     },
 
-    async resetProtocolOverrides() {
+    async resetProtocolOverrides(targetProtocolId = state.activeProtocolId) {
       try {
-        await deleteSetting('protocolOverrides');
-        state.protocolOverrides = emptyProtocolOverrides();
+        if (!targetProtocolId || targetProtocolId === 'all') {
+          await deleteSetting('protocolOverrides');
+          state.protocolOverrides = emptyV5ProtocolOverrides();
+        } else {
+          const base = isValidV5ProtocolOverrides(state.protocolOverrides)
+            ? state.protocolOverrides
+            : emptyV5ProtocolOverrides();
+          const nextByProto = {};
+          for (const reg of PROTOCOL_REGISTRY) {
+            nextByProto[reg.id] = {
+              stages: reg.id === targetProtocolId ? {} : { ...(base.byProtocol?.[reg.id]?.stages || {}) }
+            };
+          }
+          const nextOverrides = {
+            protocolVersion: PROTOCOL_VERSION,
+            byProtocol: nextByProto
+          };
+          if (!hasAnyCustomOverrides(nextOverrides)) {
+            await deleteSetting('protocolOverrides');
+            state.protocolOverrides = emptyV5ProtocolOverrides();
+          } else {
+            await setSetting('protocolOverrides', nextOverrides);
+            state.protocolOverrides = nextOverrides;
+          }
+        }
         recomputeDerived();
         renderApp();
         return true;
@@ -362,7 +534,7 @@ function createContext() {
         applyThemeToDOM(nextTheme);
         await setSetting('theme', nextTheme);
         renderApp();
-      } catch (err) {
+      } catch (_) {
         showToast('外观设置保存失败');
       }
     },
@@ -372,19 +544,17 @@ function createContext() {
         app: 'all-tracker',
         version: PROTOCOL_VERSION,
         exportedAt: nowISO(),
-        protocolOverrides: isValidCompatibleProtocolOverrides(state.protocolOverrides)
-          ? { protocolVersion: PROTOCOL_VERSION, stages: { ...state.protocolOverrides.stages } }
-          : emptyProtocolOverrides(),
+        protocolOverrides: isValidV5ProtocolOverrides(state.protocolOverrides)
+          ? state.protocolOverrides
+          : emptyV5ProtocolOverrides(),
         patients: state.patients
       };
     },
 
     async restoreBackupPayload({ patients, protocolOverrides }) {
       try {
-        const hasCustomStages = isValidCompatibleProtocolOverrides(protocolOverrides)
-          && Object.keys(protocolOverrides.stages).length > 0;
-        const normalizedOverrides = hasCustomStages
-          ? { protocolVersion: PROTOCOL_VERSION, stages: { ...protocolOverrides.stages } }
+        const normalizedOverrides = protocolOverrides && hasAnyCustomOverrides(protocolOverrides)
+          ? protocolOverrides
           : null;
         const dbOverridesArg = protocolOverrides === undefined
           ? undefined
@@ -392,7 +562,7 @@ function createContext() {
         await restoreAllDataAtomically(patients, dbOverridesArg);
         state.patients = patients;
         if (protocolOverrides !== undefined) {
-          state.protocolOverrides = normalizedOverrides || emptyProtocolOverrides();
+          state.protocolOverrides = normalizedOverrides || emptyV5ProtocolOverrides();
         }
         state.detailPatientId = null;
         state.detailSubpage = null;
@@ -409,7 +579,7 @@ function createContext() {
       try {
         await clearAllAppData();
         state.patients = [];
-        state.protocolOverrides = emptyProtocolOverrides();
+        state.protocolOverrides = emptyV5ProtocolOverrides();
         state.lastBackupAt = null;
         state.detailPatientId = null;
         state.detailSubpage = null;
@@ -479,11 +649,10 @@ function bindTabBar() {
   });
 }
 
-// 跨午夜或切回前台时自动重算天数与提醒
 function bindDayRolloverRefresh() {
   const checkRollover = () => {
     if (document.visibilityState === 'hidden') return;
-    if (state.rawProtocol && todayStr() !== state.lastComputedDate) {
+    if (Object.keys(state.rawProtocols).length > 0 && todayStr() !== state.lastComputedDate) {
       recomputeDerived();
       renderApp();
     }
@@ -492,7 +661,6 @@ function bindDayRolloverRefresh() {
   window.addEventListener('focus', checkRollover);
 }
 
-// 注册 Service Worker 并监听新版本等待态，提示“有新版本，点击刷新”
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (!(location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
@@ -561,21 +729,22 @@ async function bootstrap() {
   bindDayRolloverRefresh();
 
   try {
-    const [protoRes, savedPatients, savedOverrides, savedTheme, savedLastBackupAt] = await Promise.all([
-      fetch('./data/protocol.json'),
+    const [rawProtocols, savedPatients, savedOverrides, savedTheme, savedLastBackupAt, savedActiveProtoId] = await Promise.all([
+      loadAllRawProtocols(),
       getAllPatients(),
       getSetting('protocolOverrides', null),
       getSetting('theme', 'system'),
-      getSetting('lastBackupAt', null)
+      getSetting('lastBackupAt', null),
+      getSetting('activeProtocolId', DEFAULT_PROTOCOL_ID)
     ]);
 
-    if (!protoRes.ok) {
-      throw new Error(`无法加载方案配置 (${protoRes.status})`);
-    }
-    state.rawProtocol = await protoRes.json();
+    state.rawProtocols = rawProtocols;
+    state.activeProtocolId = (savedActiveProtoId && PROTOCOL_META_BY_ID[savedActiveProtoId] && rawProtocols[savedActiveProtoId])
+      ? savedActiveProtoId
+      : DEFAULT_PROTOCOL_ID;
 
-    // S4 v1/v2/v3 → v4 启动自动升级：保留 v2/v3 合法阶段覆盖并升级为 protocolVersion: 4，丢弃 v1 占位覆盖
-    const ovMigration = migrateProtocolOverridesToV4(savedOverrides);
+    // v1/v2/v3/v4 → v5 protocolOverrides 无损自动分桶迁移
+    const ovMigration = migrateProtocolOverridesToV5(savedOverrides);
     state.protocolOverrides = ovMigration.overrides;
     if (ovMigration.discardedV1) {
       await deleteSetting('protocolOverrides').catch(() => {});
@@ -583,10 +752,10 @@ async function bootstrap() {
       await setSetting('protocolOverrides', ovMigration.overrides).catch(() => {});
     }
 
-    // S4 v1/v2/v3 → v4 患者无损自动迁移（含旧 stageId 映射 + stageNotes 按日数组 + chemoPlans 矩阵化 + evalResults/labs.stageId/mrd.method）
+    // v1/v2/v3/v4 → v5 患者无损自动迁移（保留既有全部历史，自动绑定 I/HR 方案并补齐 v5 化验/手机/转方案字段）
     let anyPatientMigrated = false;
     const migratedPatients = (savedPatients || []).map((p) => {
-      const res = migratePatientToV4(p, state.rawProtocol);
+      const res = migratePatientToV5(p, state.rawProtocols);
       if (res.migrated) anyPatientMigrated = true;
       return res.patient;
     });
@@ -601,7 +770,7 @@ async function bootstrap() {
     recomputeDerived();
     renderApp();
     if (anyPatientMigrated) {
-      showToast('已无损升级至 CCCG-2025 v4.0 临床查房深度升级版');
+      showToast('已无损升级至 CCCG-2025 v5.0 三方案临床工作台');
     }
     registerServiceWorker();
   } catch (err) {

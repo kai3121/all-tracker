@@ -1,13 +1,16 @@
-// 患者治疗主页（满足 v4.0 验收标准 T1–T5 及 P1–P5）
-// 顶部摘要（含更改阶段 + 复制脱敏摘要）→ 临床操作栏 → 本阶段按日笔记与往期阶段档案 → 本阶段评估点闭环与小日历 → 本阶段血象 SVG 趋势与化验 → 三大子页入口 → 折叠方案要点
-import { checkLabAbnormal, nowISO } from '../constants.js';
+// 患者治疗主页（v5.0：支持三方案标识、低危专属转中高危入口与预警 M4、离线智能化验导入 L2、评估节点移至并发症后 C2、多周期仅显当前活跃子周期评估 C3、手机号一键拨打 R2）
+import { LR_PROTOCOL_ID, checkLabAbnormal, nowISO } from '../constants.js';
 import {
   todayStr,
   addDays,
   diffDays,
   isOpenDate,
   sortStageHistory,
+  getPatientProtocol,
+  resolveStageMeta,
+  isMultiCycleChemoStage,
   resolveSubCycleSchedule,
+  partitionStageEvaluationsBySubCycle,
   collectSinglePatientSchedule,
   getDefaultCycleKeyForStage,
   findEvalResultForItem,
@@ -31,15 +34,18 @@ import {
   openAdmissionModal,
   openAdvanceStageModal,
   openChangeStageModal,
+  openLrUpgradeModal,
   openStageNoteModal,
   openEvalResultModal,
   openStageArchiveModal,
   openLabModal,
-  openTodoModal
+  openSmartLabImportModal,
+  openTodoModal,
+  renderLabExtendedSummaryHTML
 } from './detail-modals.js';
 
 function clonePatient(p) {
-  return structuredClone ? structuredClone(p) : JSON.parse(JSON.stringify(p));
+  return typeof structuredClone === 'function' ? structuredClone(p) : JSON.parse(JSON.stringify(p));
 }
 
 function formatUTCYMD(dt) {
@@ -73,30 +79,36 @@ function buildMiniMonthGrid(year, month) {
   return cells;
 }
 
-function computeEvalScheduledMeta(stageEntry, stage, ev) {
-  const schedule = resolveSubCycleSchedule(stageEntry, stage);
+function computeEvalScheduledMeta(stageEntry, stage, ev, patient = null) {
+  const schedule = resolveSubCycleSchedule(stageEntry, stage, patient);
   const rawOffset = Number(ev.dayOffset);
   const calendarSpan = rawOffset <= 1 ? 0 : rawOffset - 1;
-  let cycleKey = null;
-  if (schedule.length > 0) {
-    for (const sc of schedule) {
+  const multiCycle = isMultiCycleChemoStage(stage);
+
+  const matchedSc = (ev.subCycleId && schedule.find((sc) => sc.id === ev.subCycleId))
+    || schedule.find((sc) => {
       const checkOff = rawOffset <= 0 ? 1 : rawOffset;
-      if (checkOff >= sc.stdStartOffset && checkOff <= sc.stdEndOffset) {
-        if (stage.id === 'interim' || stage.id === 'maint1' || stage.id === 'maint2') {
-          cycleKey = sc.id;
-        }
-        if (rawOffset > 0) {
-          return {
-            date: addDays(sc.effectiveStartDate, rawOffset - sc.stdStartOffset),
-            cycleKey
-          };
-        }
-      }
-    }
+      return checkOff >= sc.stdStartOffset && checkOff <= sc.stdEndOffset;
+    })
+    || null;
+
+  const subCycleId = ev.subCycleId || (matchedSc ? matchedSc.id : null);
+  const subCycleLabel = matchedSc?.label || subCycleId || null;
+  const cycleKey = multiCycle && matchedSc ? matchedSc.id : null;
+
+  if (rawOffset > 0 && matchedSc) {
+    return {
+      date: addDays(matchedSc.effectiveStartDate, rawOffset - matchedSc.stdStartOffset),
+      cycleKey,
+      subCycleId,
+      subCycleLabel
+    };
   }
   return {
     date: addDays(stageEntry.startDate, calendarSpan),
-    cycleKey
+    cycleKey,
+    subCycleId,
+    subCycleLabel
   };
 }
 
@@ -114,6 +126,8 @@ export function renderDetailView(container, dp, ctx) {
   }
 
   const p = dp.patient;
+  const protoMap = ctx.protocols && Object.keys(ctx.protocols).length > 0 ? ctx.protocols : ctx.protocol;
+  const patientProto = dp.protocol || getPatientProtocol(p, protoMap);
   const today = todayStr();
   const [ty, tm] = today.split('-').map(Number);
 
@@ -132,13 +146,15 @@ export function renderDetailView(container, dp, ctx) {
     ctx.uiState.collapsedSections.hub_stage_guide = true;
   }
   const guideCollapsed = Boolean(ctx.uiState.collapsedSections.hub_stage_guide);
+  const otherEvalsKey = `hub_other_evals_${p.id}`;
+  const showOtherEvals = Boolean(ctx.uiState.collapsedSections[otherEvalsKey]);
 
   const sexLabel = p.sex === 'M' ? '男' : (p.sex === 'F' ? '女' : '—');
   const bedDisplay = dp.status === 'inpatient' ? `${dp.currentBed || '待分'}床` : '院外随访';
 
   let stageDisplay = '';
   if (dp.status === 'archived') {
-    stageDisplay = `已完成全部疗程（${dp.lastStage?.name || '维持治疗2'}）`;
+    stageDisplay = `已完成全部疗程（${dp.lastStage?.name || '末段维持治疗'}）`;
   } else if (dp.currentStage) {
     const progSuffix = dp.stageProgress ? ` · ${dp.stageProgress.detailLabel}` : '';
     stageDisplay = `${dp.currentStage.name} · 第 ${dp.stageDay ?? '—'} 天（D${dp.stageDay ?? '—'}）${progSuffix}`;
@@ -163,19 +179,62 @@ export function renderDetailView(container, dp, ctx) {
   const advanceDisabled = dp.status === 'archived' || !dp.currentStageEntry;
   const isProgressOverdue = Boolean(dp.stageProgress?.overdueDays > 0);
 
-  // ---------------- T2 本阶段按日笔记 + 已完成历史阶段打包档案入口 ----------------
+  // R2 联系电话一键拨打胶囊（未填则不占空间）
+  const phoneClean = String(p.phone || '').trim();
+  const phoneHTML = phoneClean
+    ? `<a href="tel:${esc(phoneClean)}" class="phone-call-pill" title="点击拨打家属联系电话">📞 ${esc(phoneClean)}</a>`
+    : '';
+
+  // M4 低危 B-ALL 专属方案升级预警横幅（严禁在 I/HR 或 T-ALL 患者上展示！）
+  const isLrPatient = p.protocolId === LR_PROTOCOL_ID && dp.canUpgradeToIhr === true;
+  const lrUpgradeBannerHTML = (isLrPatient && dp.lrUpgradeAlert) ? `
+    <section class="lr-upgrade-banner" aria-label="低危方案升级中高危提示">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div style="flex:1;min-width:200px">
+          <div style="font-size:13.5px;font-weight:750;color:var(--amber);margin-bottom:3px">
+            ⚠️ ${esc(dp.lrUpgradeAlert.title)}
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);line-height:1.45">
+            ${esc(dp.lrUpgradeAlert.reasonText)}
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-xs" id="banner-lr-upgrade-btn" style="flex-shrink:0">
+          转中高危方案 ›
+        </button>
+      </div>
+    </section>
+  ` : '';
+
+  // 已升级患者（LR → I/HR）转换轨迹提示条
+  const latestTransition = dp.hasUpgradedFromLr
+    ? p.protocolTransitions[p.protocolTransitions.length - 1]
+    : null;
+  const transitionInfoHTML = latestTransition ? `
+    <div class="proto-transition-strip">
+      <strong>↑ 方案升级档案：</strong>于 <span class="nowrap-date">${esc(latestTransition.date)}</span> 由低危 B-ALL（${esc(resolveStageMeta(latestTransition.fromStageId, latestTransition.fromProtocolId, p, protoMap)?.short || latestTransition.fromStageId)}）转入中高危 B-ALL（${esc(resolveStageMeta(latestTransition.toStageId, latestTransition.toProtocolId, p, protoMap)?.short || latestTransition.toStageId)}） · ${esc(latestTransition.reason)}
+    </div>
+  ` : '';
+
+  // ---------------- 本阶段按日笔记 + 已完成历史阶段打包档案入口（支持跨方案历史阶段） ----------------
   const sortedSh = sortStageHistory(p.stageHistory || []);
   let targetShIdx = sortedSh.findIndex((s) => s && isOpenDate(s.endDate));
   if (targetShIdx === -1 && sortedSh.length > 0) targetShIdx = sortedSh.length - 1;
   const targetNoteEntry = targetShIdx !== -1 ? sortedSh[targetShIdx] : null;
-  const targetNoteStage = targetNoteEntry ? ctx.protocol.stagesById[targetNoteEntry.stageId] : null;
+  const targetNoteStage = targetNoteEntry
+    ? resolveStageMeta(targetNoteEntry.stageId, targetNoteEntry.protocolId, p, protoMap, targetNoteEntry.stageName)
+    : null;
   const targetNoteStageName = targetNoteStage?.name || targetNoteEntry?.stageId || '当前阶段';
 
   const currentStageNotes = [...(targetNoteEntry?.stageNotes || [])]
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
   const completedStages = sortedSh
-    .map((sh, idx) => ({ sh, idx, st: ctx.protocol.stagesById[sh.stageId] }))
+    .map((sh, idx) => ({
+      sh,
+      idx,
+      st: resolveStageMeta(sh.stageId, sh.protocolId, p, protoMap, sh.stageName),
+      isCrossProto: Boolean(sh.protocolId && sh.protocolId !== p.protocolId)
+    }))
     .filter(({ sh }) => !isOpenDate(sh.endDate));
 
   const stageNoteCardHTML = targetNoteEntry ? `
@@ -215,9 +274,9 @@ export function renderDetailView(container, dp, ctx) {
             📦 往期已完成阶段档案（点击查阅该阶段笔记、矩阵、评估、血象与阶段小结）：
           </div>
           <div class="archive-stage-chips">
-            ${completedStages.map(({ sh, idx, st }) => `
+            ${completedStages.map(({ sh, idx, st, isCrossProto }) => `
               <button type="button" class="archive-stage-chip" data-open-stage-arch="${idx}">
-                <span>✓ ${esc(st?.short || st?.name || sh.stageId)}</span>
+                <span>✓ ${isCrossProto ? '[低危] ' : ''}${esc(st?.short || st?.name || sh.stageId)}</span>
                 <span class="nowrap-date" style="font-size:10.5px;opacity:0.8">${esc(sh.startDate.slice(5))}</span>
               </button>
             `).join('')}
@@ -227,95 +286,28 @@ export function renderDetailView(container, dp, ctx) {
     </section>
   ` : '';
 
-  // ---------------- T4 本阶段关键评估点闭环（录入结果 → 绿钩完成并推进下一节点） ----------------
-  const evalItemsForHub = [];
-  if (dp.status !== 'archived' && dp.currentStageEntry && dp.currentStage) {
-    for (const ev of dp.currentStage.evaluations || []) {
-      const { date: schedDate, cycleKey: evCycleKey } = computeEvalScheduledMeta(dp.currentStageEntry, dp.currentStage, ev);
-      const er = findEvalResultForItem(p, dp.currentStage.id, ev, evCycleKey);
-      const daysAway = schedDate ? diffDays(today, schedDate) : null;
-      evalItemsForHub.push({
-        ...ev,
-        cycleKey: evCycleKey,
-        date: schedDate,
-        daysAway,
-        overdue: !er && daysAway !== null && daysAway < 0,
-        relativeText: er ? '已完成' : formatRelativeDays(daysAway),
-        result: er || null
-      });
-    }
-  }
-
-  const evalTypeBadgeMap = {
-    MRD: { label: 'MRD', cls: 'badge-inpatient' },
-    BM: { label: '骨穿', cls: 'badge-inpatient' },
-    LP: { label: '鞘注/腰穿', cls: 'badge-placeholder' },
-    OTHER: { label: '评估', cls: 'badge-outpatient' }
-  };
-
-  const stageEvalsCardHTML = evalItemsForHub.length > 0 ? `
-    <section class="hub-card" aria-label="本阶段评估节点与结果录入">
-      <div class="hub-card-header">
-        <div>
-          <span class="hub-card-title">🎯 本阶段评估节点</span>
-          <span style="font-size:11.5px;color:var(--text-tertiary);margin-left:4px">
-            已完成 ${evalItemsForHub.filter((x) => x.result).length}/${evalItemsForHub.length}
-          </span>
-        </div>
-      </div>
-      <div class="record-list">
-        ${evalItemsForHub.map((evItem, idx) => {
-          const tMeta = evalTypeBadgeMap[evItem.type] || evalTypeBadgeMap.OTHER;
-          const isDone = Boolean(evItem.result);
-          return `
-            <div class="record-item ${isDone ? 'eval-row-done' : ''}">
-              <div class="record-main">
-                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
-                  <span class="badge ${isDone ? 'badge-archived' : tMeta.cls}">${isDone ? '✓ 已完成' : esc(tMeta.label)}</span>
-                  <span class="record-title" style="font-size:13.5px">${esc(evItem.name)}</span>
-                  ${evItem.overdue ? '<span class="badge badge-overdue">待补录结果</span>' : ''}
-                </div>
-                ${isDone ? `
-                  <div style="font-size:12px;color:var(--green);font-weight:650;margin-top:2px">
-                    ${esc(evItem.result.summary)} <span class="nowrap-date" style="color:var(--text-tertiary);font-weight:400">（完成于 ${esc(evItem.result.doneDate)}）</span>
-                  </div>
-                ` : `
-                  <div class="record-meta">
-                    预计 <span class="nowrap-date">${esc(evItem.date)}</span>（D${esc(evItem.dayOffset)} · ${esc(evItem.relativeText)}）
-                  </div>
-                `}
-              </div>
-              <div class="record-actions">
-                <button type="button" class="btn ${isDone ? 'btn-secondary' : 'btn-soft'} btn-xs" data-hub-eval-idx="${idx}">
-                  ${isDone ? '改结果' : '录入结果'}
-                </button>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </section>
-  ` : '';
-
-  // ---------------- T3 本阶段常规化验与血象趋势图（ANC 0.5 / PLT 20 警戒线） ----------------
+  // ---------------- L1 & L2 本阶段常规化验与血象趋势图（含 ✨ 智能导入 + 17项/自定义扩展芯片） ----------------
   const stageLabs = targetNoteEntry ? getStageLabs(p, targetNoteEntry) : [];
   const hubTrendSvgHTML = renderAncPltTrendSvgHTML(stageLabs, { maxPoints: 7 });
 
   const stageLabsCardHTML = targetNoteEntry ? `
-    <section class="hub-card" aria-label="本阶段化验与血象趋势">
+    <section class="hub-card" aria-label="本阶段常规化验与血象趋势">
       <div class="hub-card-header">
         <div>
-          <span class="hub-card-title">🩸 本阶段血象趋势与化验</span>
+          <span class="hub-card-title">🩸 本阶段常规化验</span>
           <span style="font-size:11.5px;color:var(--text-tertiary);margin-left:4px">共 ${stageLabs.length} 次</span>
         </div>
-        <button type="button" class="btn btn-soft btn-xs" id="hub-add-lab-btn">+ 记录化验</button>
+        <div style="display:flex;gap:6px;align-items:center">
+          <button type="button" class="btn btn-primary btn-xs" id="hub-smart-lab-btn">✨ 智能导入</button>
+          <button type="button" class="btn btn-soft btn-xs" id="hub-add-lab-btn">+ 记录化验</button>
+        </div>
       </div>
 
       ${hubTrendSvgHTML}
 
       ${stageLabs.length === 0 ? `
         <div style="font-size:12.5px;color:var(--text-tertiary);padding:4px 2px">
-          本阶段暂无血常规或生化记录，点击右上角「+ 记录化验」录入后自动绘制 ANC / PLT 趋势折线。
+          本阶段暂无血常规/生化/凝血记录，支持「✨ 智能导入」粘贴 iPhone 化验单截屏实况文本，或点击「+ 记录化验」手动录入。
         </div>
       ` : `
         <div class="lab-table-wrap" style="margin-top:${hubTrendSvgHTML ? '8px' : '2px'}">
@@ -328,21 +320,30 @@ export function renderDetailView(container, dp, ctx) {
               </tr>
             </thead>
             <tbody>
-              ${stageLabs.slice(0, 6).map((l) => `
-                <tr>
-                  <td style="font-weight:600" class="nowrap-date">${esc(l.date.slice(5))}</td>
-                  ${['wbc', 'anc', 'hb', 'plt', 'alt', 'tbil', 'cr'].map((k) => {
-                    const val = l[k];
-                    const chk = checkLabAbnormal(k, val);
-                    const cls = chk.level === 'critical' ? 'lab-abnormal' : (chk.level === 'warn' ? 'lab-warn' : '');
-                    const text = val === null || val === undefined || val === '' ? '—' : `${val}${chk.arrow}`;
-                    return `<td class="${cls}">${esc(text)}</td>`;
-                  }).join('')}
-                  <td>
-                    <button type="button" style="color:var(--accent);font-weight:600" data-hub-edit-lab="${esc(l.id)}">改</button>
-                  </td>
-                </tr>
-              `).join('')}
+              ${stageLabs.slice(0, 6).map((l) => {
+                const extHTML = renderLabExtendedSummaryHTML(l);
+                const mainRow = `
+                  <tr>
+                    <td style="font-weight:600" class="nowrap-date">${esc(l.date.slice(5))}</td>
+                    ${['wbc', 'anc', 'hb', 'plt', 'alt', 'tbil', 'cr'].map((k) => {
+                      const val = l[k];
+                      const chk = checkLabAbnormal(k, val);
+                      const cls = chk.level === 'critical' ? 'lab-abnormal' : (chk.level === 'warn' ? 'lab-warn' : '');
+                      const text = val === null || val === undefined || val === '' ? '—' : `${val}${chk.arrow}`;
+                      return `<td class="${cls}">${esc(text)}</td>`;
+                    }).join('')}
+                    <td>
+                      <button type="button" style="color:var(--accent);font-weight:600" data-hub-edit-lab="${esc(l.id)}">改</button>
+                    </td>
+                  </tr>
+                `;
+                const extRow = extHTML ? `
+                  <tr class="lab-ext-subrow">
+                    <td colspan="9" style="text-align:left;padding-top:1px;padding-bottom:6px">${extHTML}</td>
+                  </tr>
+                ` : '';
+                return mainRow + extRow;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -350,7 +351,7 @@ export function renderDetailView(container, dp, ctx) {
     </section>
   ` : '';
 
-  // ---------------- P3 后续检查与治疗日程（患者小日历） ----------------
+  // ---------------- 自定义待办与患者小日历 ----------------
   const { byDate, upcoming } = collectSinglePatientSchedule(dp, today);
   const miniCells = ptCal.showGrid ? buildMiniMonthGrid(ptCal.year, ptCal.month) : [];
   const displayedEvents = ptCal.selectedDate
@@ -445,10 +446,10 @@ export function renderDetailView(container, dp, ctx) {
     </section>
   `;
 
-  // ---------------- P4 三个清晰子页入口卡（消费 v4 cells 统计） ----------------
-  const curStageId = dp.currentStage?.id || dp.lastStage?.id || 'pvdl';
+  // ---------------- 三个清晰子页入口卡（化疗矩阵 / 并发症与相关治疗 / 基本资料） ----------------
+  const curStageId = dp.currentStage?.id || dp.lastStage?.id || patientProto?.stages?.[0]?.id || 'pvdl';
   const curCycleKey = dp.currentStage
-    ? getDefaultCycleKeyForStage(dp.currentStageEntry, dp.currentStage, today)
+    ? getDefaultCycleKeyForStage(dp.currentStageEntry, dp.currentStage, today, p)
     : null;
   const curChemoPlan = (p.chemoPlans || []).find(
     (cp) => cp && cp.stageId === curStageId && (cp.cycleKey || null) === (curCycleKey || null)
@@ -457,7 +458,7 @@ export function renderDetailView(container, dp, ctx) {
   const doneChemoCount = curChemoPlan ? (curChemoPlan.cells || []).filter((c) => c.status === 'done').length : 0;
   const totalChemoCount = curChemoPlan ? (curChemoPlan.cells || []).length : 0;
   const colChemoCount = curChemoPlan ? (curChemoPlan.columns || []).length : 0;
-  const venVcrCheck = stageHasVenOrVcr(ctx.protocol, curStageId, curCycleKey, curChemoPlan);
+  const venVcrCheck = stageHasVenOrVcr(patientProto, curStageId, curCycleKey, curChemoPlan, p);
   const hasTriazoleInteraction = dp.activeTriazoles.length > 0 && venVcrCheck.any;
 
   const chemoSummaryText = curChemoPlan
@@ -515,7 +516,139 @@ export function renderDetailView(container, dp, ctx) {
     </section>
   `;
 
-  // ---------------- P5 折叠式「本阶段方案要点」（顶部常驻红色 danger 警示条） ----------------
+  // ---------------- C2 & C3 本阶段评估节点（严格置于「并发症与相关治疗」之后；多子周期阶段默认仅显当前活跃子周期评估项） ----------------
+  const evalItemsForHub = [];
+  let subCyclePartition = { hasSubCycles: false, activeSubCycleId: null, activeSubCycleLabel: null };
+  if (dp.status !== 'archived' && dp.currentStageEntry && dp.currentStage) {
+    subCyclePartition = partitionStageEvaluationsBySubCycle(dp.currentStageEntry, dp.currentStage, p, today);
+    const effCc = dp.currentStage.cycleConfig
+      ? (p.protocolOptions?.lrMaint2Mode === 'reduced' && dp.currentStage.id === 'lr_maint2'
+          ? Number(dp.currentStage.cycleConfig.reducedTotalCycles || 4)
+          : Infinity)
+      : Infinity;
+
+    for (const ev of dp.currentStage.evaluations || []) {
+      if (effCc < Infinity && ev.subCycleId) {
+        const mCyc = /^c(\d+)$/i.exec(String(ev.subCycleId));
+        if (mCyc && Number(mCyc[1]) > effCc) continue;
+      }
+      const { date: schedDate, cycleKey: evCycleKey, subCycleId, subCycleLabel } = computeEvalScheduledMeta(
+        dp.currentStageEntry,
+        dp.currentStage,
+        ev,
+        p
+      );
+      const er = findEvalResultForItem(p, dp.currentStage.id, ev, evCycleKey);
+      const daysAway = schedDate ? diffDays(today, schedDate) : null;
+      evalItemsForHub.push({
+        ...ev,
+        cycleKey: evCycleKey,
+        subCycleId,
+        subCycleLabel,
+        date: schedDate,
+        daysAway,
+        overdue: !er && daysAway !== null && daysAway < 0,
+        relativeText: er ? '已完成' : formatRelativeDays(daysAway),
+        result: er || null
+      });
+    }
+  }
+
+  const evalTypeBadgeMap = {
+    MRD: { label: 'MRD', cls: 'badge-inpatient' },
+    BM: { label: '骨穿', cls: 'badge-inpatient' },
+    LP: { label: '鞘注/腰穿', cls: 'badge-placeholder' },
+    OTHER: { label: '评估', cls: 'badge-outpatient' }
+  };
+
+  const renderEvalItemRowHTML = (evItem, globalIdx, showSubBadge = false) => {
+    const tMeta = evalTypeBadgeMap[evItem.type] || evalTypeBadgeMap.OTHER;
+    const isDone = Boolean(evItem.result);
+    return `
+      <div class="record-item ${isDone ? 'eval-row-done' : ''}">
+        <div class="record-main">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+            <span class="badge ${isDone ? 'badge-archived' : tMeta.cls}">${isDone ? '✓ 已完成' : esc(tMeta.label)}</span>
+            ${showSubBadge && evItem.subCycleId ? `<span class="badge badge-outpatient">${esc(evItem.subCycleLabel || evItem.subCycleId)}</span>` : ''}
+            <span class="record-title" style="font-size:13.5px">${esc(evItem.name)}</span>
+            ${evItem.overdue ? '<span class="badge badge-overdue">待补录结果</span>' : ''}
+          </div>
+          ${isDone ? `
+            <div style="font-size:12px;color:var(--green);font-weight:650;margin-top:2px">
+              ${esc(evItem.result.summary)} <span class="nowrap-date" style="color:var(--text-tertiary);font-weight:400">（完成于 ${esc(evItem.result.doneDate)}）</span>
+            </div>
+          ` : `
+            <div class="record-meta">
+              预计 <span class="nowrap-date">${esc(evItem.date)}</span>（D${esc(evItem.dayOffset)} · ${esc(evItem.relativeText)}）
+            </div>
+          `}
+        </div>
+        <div class="record-actions">
+          <button type="button" class="btn ${isDone ? 'btn-secondary' : 'btn-soft'} btn-xs" data-hub-eval-idx="${globalIdx}">
+            ${isDone ? '改结果' : '录入结果'}
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
+  let stageEvalsCardHTML = '';
+  if (evalItemsForHub.length > 0) {
+    const hasSubFilter = Boolean(subCyclePartition.hasSubCycles && subCyclePartition.activeSubCycleId);
+    const activeItems = [];
+    const otherItems = [];
+    evalItemsForHub.forEach((evItem, idx) => {
+      const entry = { evItem, idx };
+      if (!hasSubFilter || !evItem.subCycleId || evItem.subCycleId === subCyclePartition.activeSubCycleId) {
+        activeItems.push(entry);
+      } else {
+        otherItems.push(entry);
+      }
+    });
+
+    const activeDoneCount = activeItems.filter((x) => x.evItem.result).length;
+    const otherDoneCount = otherItems.filter((x) => x.evItem.result).length;
+
+    stageEvalsCardHTML = `
+      <section class="hub-card" aria-label="本阶段评估节点与结果录入">
+        <div class="hub-card-header">
+          <div>
+            <span class="hub-card-title">🎯 本阶段评估节点</span>
+            ${hasSubFilter
+              ? `<span class="badge badge-inpatient" style="margin-left:5px;font-size:10.5px">当前：${esc(subCyclePartition.activeSubCycleLabel || subCyclePartition.activeSubCycleId)} (${activeDoneCount}/${activeItems.length})</span>`
+              : `<span style="font-size:11.5px;color:var(--text-tertiary);margin-left:4px">已完成 ${evalItemsForHub.filter((x) => x.result).length}/${evalItemsForHub.length}</span>`
+            }
+          </div>
+        </div>
+
+        ${activeItems.length > 0 ? `
+          <div class="record-list">
+            ${activeItems.map(({ evItem, idx }) => renderEvalItemRowHTML(evItem, idx, false)).join('')}
+          </div>
+        ` : `
+          <div style="font-size:12.5px;color:var(--text-tertiary);padding:4px 2px">
+            当前活跃周期（${esc(subCyclePartition.activeSubCycleLabel || '')}）无计划评估节点。
+          </div>
+        `}
+
+        ${otherItems.length > 0 ? `
+          <div class="other-cycles-eval-wrap">
+            <button type="button" class="other-cycles-toggle" id="toggle-other-evals-btn">
+              <span>${showOtherEvals ? '收起其他周期评估' : `查看其他周期评估（共 ${otherItems.length} 项，已完成 ${otherDoneCount} 项）`}</span>
+              <span>${showOtherEvals ? '▴' : '▾'}</span>
+            </button>
+            ${showOtherEvals ? `
+              <div class="record-list" style="margin-top:8px">
+                ${otherItems.map(({ evItem, idx }) => renderEvalItemRowHTML(evItem, idx, true)).join('')}
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
+      </section>
+    `;
+  }
+
+  // ---------------- 折叠式「本阶段方案要点」（顶部常驻红色 danger 警示条） ----------------
   let currentGuideCardHTML = '';
   if (dp.status !== 'archived' && dp.currentStage) {
     const dangerPrecs = (dp.currentStage.precautions || []).filter((pr) => pr.level === 'danger');
@@ -529,10 +662,11 @@ export function renderDetailView(container, dp, ctx) {
       </div>
     ` : '';
 
-    const guideBodyHTML = renderStageKeyPointsHTML(dp.currentStage, ctx.protocol, {
+    const guideBodyHTML = renderStageKeyPointsHTML(dp.currentStage, patientProto, {
       patientItTier: dp.itTier,
       stageProgress: dp.stageProgress,
       stageEntry: dp.currentStageEntry,
+      patient: p,
       excludeDangerInList: true
     });
 
@@ -549,7 +683,7 @@ export function renderDetailView(container, dp, ctx) {
         <div class="section-body">
           ${guideBodyHTML}
           <div style="margin-top:10px;padding-top:8px;border-top:0.5px solid var(--separator);display:flex;justify-content:flex-end">
-            <button type="button" class="btn btn-soft btn-xs" id="detail-open-qref-btn">查看全程速查表 ›</button>
+            <button type="button" class="btn btn-soft btn-xs" id="detail-open-qref-btn">查看全程速查手册 ›</button>
           </div>
         </div>
       </section>
@@ -557,25 +691,30 @@ export function renderDetailView(container, dp, ctx) {
   }
 
   container.innerHTML = `
-    <!-- P1 + T1 + T5 顶部核心摘要卡 -->
+    <!-- 顶部核心摘要卡（含方案标签、一键拨号、低危专属转中高危入口） -->
     <section class="hero-card" aria-label="患者核心摘要">
       <div class="hero-top">
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <span class="hero-initials">${esc(p.initials)}</span>
+            <span class="proto-tag-pill" style="border-color:${esc(dp.protocolAccentColor)};color:${esc(dp.protocolAccentColor)}">${esc(dp.protocolShortName)}</span>
             <span class="badge ${esc(dp.badgeClass)}">${esc(dp.statusLabel)}</span>
             <span class="badge badge-outpatient">${esc(dp.branchLabel)}</span>
             ${p.diagnosis?.riskGroup ? `<span class="badge ${p.diagnosis.riskGroup === 'HR' ? 'badge-overdue' : 'badge-inpatient'}">${esc(p.diagnosis.riskGroup)}</span>` : ''}
           </div>
-          <div class="hero-sub">
-            住院号 ${esc(p.mrn)} · ${sexLabel} · ${esc(dp.ageText)}${dp.ageMonths !== null && dp.ageMonths < 48 ? `（${dp.ageMonths}月龄）` : ''} · ${esc(bedDisplay)}
+          <div class="hero-sub" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span>住院号 ${esc(p.mrn)} · ${sexLabel} · ${esc(dp.ageText)}${dp.ageMonths !== null && dp.ageMonths < 48 ? `（${dp.ageMonths}月龄）` : ''} · ${esc(bedDisplay)}</span>
+            ${phoneHTML}
           </div>
         </div>
         <div class="hero-quick-btns">
+          ${isLrPatient && dp.status !== 'archived' ? `<button type="button" class="btn btn-soft btn-xs" id="hero-lr-upgrade-btn" style="color:var(--amber);background:var(--amber-soft);font-weight:700">转中高危方案</button>` : ''}
           ${dp.status !== 'archived' ? `<button type="button" class="btn btn-secondary btn-xs" id="hero-change-stage-btn">更改阶段</button>` : ''}
           <button type="button" class="btn btn-soft btn-xs" id="hero-copy-summary-btn">复制摘要</button>
         </div>
       </div>
+
+      ${transitionInfoHTML}
 
       <div class="hero-grid">
         <div class="hero-stat full">
@@ -589,7 +728,9 @@ export function renderDetailView(container, dp, ctx) {
       </div>
     </section>
 
-    <!-- P1 常用临床操作区 -->
+    ${lrUpgradeBannerHTML}
+
+    <!-- 常用临床操作区 -->
     <section class="action-grid" aria-label="临床快捷操作">
       <button type="button" class="btn btn-soft" id="act-admit-btn" ${admitDisabled ? 'disabled' : ''}>
         ${dp.status === 'inpatient' ? `已在院（${esc(dp.currentBed)}床）` : '办理入院（填床号）'}
@@ -609,44 +750,51 @@ export function renderDetailView(container, dp, ctx) {
       }
     </section>
 
-    <!-- T2 本阶段按日笔记与已完成阶段档案 -->
+    <!-- 1. 本阶段按日笔记与已完成阶段档案 -->
     ${stageNoteCardHTML}
 
-    <!-- T4 本阶段评估点闭环 -->
-    ${stageEvalsCardHTML}
-
-    <!-- T3 本阶段血象趋势与化验 -->
+    <!-- 2. 本阶段常规化验与血象趋势 -->
     ${stageLabsCardHTML}
 
-    <!-- P3 自定义待办与患者小日历 -->
+    <!-- 3. 自定义待办与患者小日历 -->
     ${scheduleCardHTML}
 
-    <!-- P4 三个独立临床子页入口 -->
+    <!-- 4. 三个独立临床子页入口（化疗矩阵 / 并发症与相关治疗 / 基本资料） -->
     ${subpageCardsHTML}
 
-    <!-- P5 折叠式「本阶段方案要点」 -->
+    <!-- 5. C2 本阶段评估节点（严格位于「并发症与相关治疗」之后） -->
+    ${stageEvalsCardHTML}
+
+    <!-- 6. 折叠式「本阶段方案要点」 -->
     ${currentGuideCardHTML}
   `;
 
-  // T1 更改当前阶段 & T5 一键复制脱敏摘要
+  // M4 低危转中高危方案弹窗（仅低危患者）
+  container.querySelector('#hero-lr-upgrade-btn')?.addEventListener('click', () => {
+    openLrUpgradeModal(p, ctx, dp.lrUpgradeAlert);
+  });
+  container.querySelector('#banner-lr-upgrade-btn')?.addEventListener('click', () => {
+    openLrUpgradeModal(p, ctx, dp.lrUpgradeAlert);
+  });
+
+  // 更改当前阶段 & 一键复制脱敏摘要
   container.querySelector('#hero-change-stage-btn')?.addEventListener('click', () => {
     openChangeStageModal(p, ctx);
   });
 
   container.querySelector('#hero-copy-summary-btn')?.addEventListener('click', async () => {
-    const txt = formatPatientSummaryText(dp, ctx.protocol, today);
+    const txt = formatPatientSummaryText(dp, patientProto, today);
     const ok = await copyTextToClipboard(txt);
-    showToast(ok ? '已复制患者查房摘要（脱敏纯文本，可直接粘贴交班）' : '复制失败，请检查浏览器权限');
+    showToast(ok ? '已复制患者查房摘要（脱敏纯文本，不含手机号）' : '复制失败，请检查浏览器权限');
   });
 
-  // 下一节点 .ics
   container.querySelector('#hero-ics-btn')?.addEventListener('click', async () => {
     if (!ms) return;
     try {
       const res = await openICSFile({
         uid: `ms-${p.id}-${ms.id}-${ms.date}`,
         summary: `[ALL] ${p.initials} · ${ms.name}`,
-        description: `患者：${p.initials}（住院号 ${p.mrn}${dp.currentBed ? `，${dp.currentBed}床` : ''}）\n阶段：${dp.currentStage?.name || ''}\n事项：${ms.name}`,
+        description: `患者：${p.initials}（住院号 ${p.mrn}${dp.currentBed ? `，${dp.currentBed}床` : ''}）\n方案：${dp.protocolShortName}\n阶段：${dp.currentStage?.name || ''}\n事项：${ms.name}`,
         date: ms.date,
         time: '08:00',
         filename: `${p.initials}_${ms.name}`
@@ -669,16 +817,17 @@ export function renderDetailView(container, dp, ctx) {
   });
 
   container.querySelector('#act-archive-btn')?.addEventListener('click', async () => {
-    const isMaint2 = dp.currentStageEntry?.stageId === 'maint2';
-    const prefixWarn = !isMaint2 && dp.currentStage
+    const sid = dp.currentStageEntry?.stageId || '';
+    const isFinalMaint = sid === 'maint2' || sid === 'lr_maint2' || sid === 't_maint2';
+    const prefixWarn = !isFinalMaint && dp.currentStage
       ? `注意：${p.initials} 当前仍处于「${dp.currentStage.name}」（尚未进入维持治疗2）！\n`
       : '';
     const ok = await confirmDialog({
-      title: isMaint2 ? '确认结疗归档？' : '提前结疗归档确认？',
+      title: isFinalMaint ? '确认结疗归档？' : '提前结疗归档确认？',
       message: `${prefixWarn}将自动结束当前进行中的阶段并办理出院（如有在院记录），将 ${p.initials} 移入「患者 → 已结疗」列表。后续可随时取消归档。`,
       confirmText: '确认归档',
       cancelText: '取消',
-      danger: !isMaint2
+      danger: !isFinalMaint
     });
     if (!ok) return;
     const archivedPatient = applyArchivePatient(p, today);
@@ -701,7 +850,7 @@ export function renderDetailView(container, dp, ctx) {
     }
   });
 
-  // T2 按日阶段笔记增删改 + 打开往期已完成阶段档案
+  // 按日阶段笔记增删改 + 打开往期已完成阶段档案
   container.querySelector('#add-stage-note-btn')?.addEventListener('click', () => {
     if (targetShIdx !== -1) openStageNoteModal(p, targetShIdx, null, ctx);
   });
@@ -731,17 +880,10 @@ export function renderDetailView(container, dp, ctx) {
     });
   });
 
-  // T4 评估点录入/修改结果
-  container.querySelectorAll('[data-hub-eval-idx]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const evItem = evalItemsForHub[Number(btn.getAttribute('data-hub-eval-idx'))];
-      if (evItem && dp.currentStageEntry) {
-        openEvalResultModal(p, dp.currentStageEntry, evItem, ctx);
-      }
-    });
+  // 本阶段化验：智能导入 & 手动录入/编辑
+  container.querySelector('#hub-smart-lab-btn')?.addEventListener('click', () => {
+    openSmartLabImportModal(p, ctx, targetNoteEntry?.stageId || null);
   });
-
-  // T3 本阶段化验录入与编辑
   container.querySelector('#hub-add-lab-btn')?.addEventListener('click', () => {
     openLabModal(p, null, ctx, targetNoteEntry?.stageId || null);
   });
@@ -751,7 +893,21 @@ export function renderDetailView(container, dp, ctx) {
     });
   });
 
-  // P3 患者小日历与日程交互
+  // C3 评估点录入/修改结果 & 其他周期折叠展开
+  container.querySelector('#toggle-other-evals-btn')?.addEventListener('click', () => {
+    ctx.uiState.collapsedSections[otherEvalsKey] = !showOtherEvals;
+    ctx.rerender();
+  });
+  container.querySelectorAll('[data-hub-eval-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const evItem = evalItemsForHub[Number(btn.getAttribute('data-hub-eval-idx'))];
+      if (evItem && dp.currentStageEntry) {
+        openEvalResultModal(p, dp.currentStageEntry, evItem, ctx);
+      }
+    });
+  });
+
+  // 患者小日历与日程交互
   container.querySelector('#toggle-mini-cal-btn')?.addEventListener('click', () => {
     ptCal.showGrid = !ptCal.showGrid;
     if (!ptCal.showGrid) ptCal.selectedDate = null;
@@ -848,20 +1004,20 @@ export function renderDetailView(container, dp, ctx) {
     });
   });
 
-  // P4 跳转三大临床子页
+  // 跳转三大临床子页
   container.querySelectorAll('[data-open-subpage]').forEach((card) => {
     card.addEventListener('click', () => {
       ctx.openPatientSubpage(card.getAttribute('data-open-subpage'));
     });
   });
 
-  // P5 折叠切换与全程速查
+  // 折叠切换与全程速查
   container.querySelector('#hub-guide-toggle-btn')?.addEventListener('click', () => {
     ctx.uiState.collapsedSections.hub_stage_guide = !ctx.uiState.collapsedSections.hub_stage_guide;
     ctx.rerender();
   });
 
   container.querySelector('#detail-open-qref-btn')?.addEventListener('click', () => {
-    ctx.openQuickRef?.();
+    ctx.openQuickRef?.(p.protocolId);
   });
 }

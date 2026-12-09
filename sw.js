@@ -1,5 +1,5 @@
-// Service Worker：版本常量 + cache:'reload' 安装 + Cache-First 极速离线策略（满足验收标准 v4.0 W1、W2）
-const SW_VERSION = '4.0.1';
+// Service Worker：版本常量 + cache:'reload' 安装 + Cache-First 极速离线策略（v5.0：预缓存全部三方案 JSON + lab-parser.js，满足 E3、W1、W2）
+const SW_VERSION = '5.0.1';
 const CACHE_NAME = `all-tracker-static-v${SW_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -11,11 +11,14 @@ const PRECACHE_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './data/protocol.json',
+  './data/protocol-lr.json',
+  './data/protocol-t.json',
   './data/demo-patients.json',
   './js/app.js',
   './js/constants.js',
   './js/db.js',
   './js/derive.js',
+  './js/lab-parser.js',
   './js/ics.js',
   './js/ui.js',
   './js/views/protocol-ref.js',

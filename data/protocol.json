@@ -1,8 +1,34 @@
 {
   "id": "cccg-ihr-ball-2025-v1.2",
   "name": "CCCG-I/HR-B-ALL-2025",
+  "shortName": "中高危 B-ALL",
+  "tabLabel": "中高危B",
   "protocolVersion": "V1.2 (2024-12-23)",
-  "version": 4,
+  "version": 5,
+  "accentColor": "#2563EB",
+  "canUpgradeTo": null,
+  "upgradeRules": [],
+  "mrdTimepoints": [
+    "D19",
+    "D46",
+    "D60",
+    "D74",
+    "D124",
+    "间期",
+    "再诱导前",
+    "结疗前"
+  ],
+  "protocolSummary": {
+    "overview": "面向 1–18 岁 Ph 阴性中高危组（IR/HR）儿童 B-ALL，总疗程 120–121 周；含 PVDL 诱导（Pred 60）、CAT 或改良 mini-CVD+VEN、随机 A/B 组 Blina+3×HD-MTX 或非随机 4×HD-MTX（5 g/m²）、DNR/VEN 交替间期（W1–18）、再诱导（W19–21）及维持 1/2。",
+    "totalDuration": "120–121 周（随机 A/B 组 840 天，非随机组 847 天）",
+    "coreHighlights": [
+      "PVDL 诱导 Pred 60 mg/m²/d（D5–28），VCR 单次封顶 2 mg，DNR 全程累积上限 125 mg/m²",
+      "Blina 按 45 kg 分档（<45 kg 15 μg/m²/d，≥45 kg 28 μg/d），M2/M3 第 1 周爬坡；与 HD-MTX 间无休息期",
+      "HD-MTX 5 g/m² 24h 滴注（目标稳态 65 μM），前 24h 起停 SMZco 4 天；按校正 CCR（表 5.4.4.1）核定起始剂量",
+      "间期治疗（W1–18）DNR 与 VEN 交替：VEN 周期（W4/10/16）首周不服 6-MP；合用三唑类抗真菌药须减量 VEN/VCR",
+      "维持治疗 2 共 8 周期（434 天）：第 1–7 周期 56 天含 D43 IV CTX/Ara-C，第 8 周期 42 天省略静滴"
+    ]
+  },
   "decision": {
     "id": "randomize",
     "name": "是否随机",
@@ -2423,84 +2449,96 @@
           "name": "W1 三联鞘注(IT)",
           "dayOffset": 1,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c1"
         },
         {
           "id": "interim_w1_lft_ecg",
           "name": "W1 肝功能+心电图(DNR前)",
           "dayOffset": 1,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c1"
         },
         {
           "id": "interim_w4_it",
           "name": "W4 三联鞘注(IT)",
           "dayOffset": 22,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c2"
         },
         {
           "id": "interim_w4_lft",
           "name": "W4 化疗前肝功能",
           "dayOffset": 22,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c2"
         },
         {
           "id": "interim_w7_it",
           "name": "W7 三联鞘注(IT)",
           "dayOffset": 43,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c3"
         },
         {
           "id": "interim_w7_lft_ecg",
           "name": "W7 肝功能+心电图(DNR前)",
           "dayOffset": 43,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c3"
         },
         {
           "id": "interim_w10_it",
           "name": "W10 三联鞘注(IT)",
           "dayOffset": 64,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c4"
         },
         {
           "id": "interim_w10_lft",
           "name": "W10 化疗前肝功能",
           "dayOffset": 64,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c4"
         },
         {
           "id": "interim_w13_it",
           "name": "W13 三联鞘注(IT)",
           "dayOffset": 85,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c5"
         },
         {
           "id": "interim_w13_lft_ecg",
           "name": "W13 肝功能+心电图(DNR前)",
           "dayOffset": 85,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c5"
         },
         {
           "id": "interim_w16_it",
           "name": "W16 三联鞘注(IT)",
           "dayOffset": 106,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c6"
         },
         {
           "id": "interim_w16_lft",
           "name": "W16 化疗前肝功能",
           "dayOffset": 106,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c6"
         }
       ],
       "regimen": [
@@ -3045,14 +3083,16 @@
           "name": "W19 再诱导三联鞘注(IT)",
           "dayOffset": 1,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "w19"
         },
         {
           "id": "reind_w19_lft",
           "name": "W19 化疗前肝功能",
           "dayOffset": 1,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "w19"
         }
       ],
       "regimen": [
@@ -3292,35 +3332,40 @@
           "name": "维持1第1周期三联鞘注(IT)",
           "dayOffset": 15,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c1"
         },
         {
           "id": "maint1_c2_it",
           "name": "维持1第2周期三联鞘注(IT)",
           "dayOffset": 43,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c2"
         },
         {
           "id": "maint1_c3_it",
           "name": "维持1第3周期三联鞘注(IT)",
           "dayOffset": 71,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c3"
         },
         {
           "id": "maint1_c4_it",
           "name": "维持1第4周期三联鞘注(IT)",
           "dayOffset": 99,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c4"
         },
         {
           "id": "maint1_c5_it",
           "name": "维持1第5周期三联鞘注(IT)",
           "dayOffset": 127,
           "type": "LP",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c5"
         }
       ],
       "regimen": [
@@ -3519,35 +3564,40 @@
           "name": "维持2第2周期肝功能复查",
           "dayOffset": 57,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c2"
         },
         {
           "id": "maint2_c4_lft",
           "name": "维持2第4周期肝功能复查",
           "dayOffset": 169,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c4"
         },
         {
           "id": "maint2_c6_lft",
           "name": "维持2第6周期肝功能复查",
           "dayOffset": 281,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c6"
         },
         {
           "id": "maint2_c8_lft",
           "name": "维持2第8周期肝功能复查",
           "dayOffset": 393,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c8"
         },
         {
           "id": "maint2_end_eval",
           "name": "结疗临床全面评估",
           "dayOffset": 434,
           "type": "OTHER",
-          "placeholder": false
+          "placeholder": false,
+          "subCycleId": "c8"
         }
       ],
       "regimen": [

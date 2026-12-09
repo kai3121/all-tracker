@@ -1,64 +1,104 @@
-// 新建患者与编辑患者基本信息表单（满足 v4.0 验收标准 E1、E2、Q1：间期 W1–18 / 再诱导 W19–21 精准选周 + 诊断高频一键胶囊 + 自动生成本阶段二维执行矩阵）
-import { genId, nowISO } from '../constants.js';
+// 新建患者与编辑患者基本信息表单（v5.0：支持三方案切换、T-ALL ETP/non-ETP 主线选择、全方案周次/周期换算、联系电话 R2 与初始化疗矩阵自动生成）
+import {
+  PROTOCOL_REGISTRY,
+  IHR_PROTOCOL_ID,
+  LR_PROTOCOL_ID,
+  TALL_PROTOCOL_ID,
+  DEFAULT_PROTOCOL_ID,
+  genId,
+  nowISO
+} from '../constants.js';
 import {
   todayStr,
   parseYMD,
   addDays,
   diffDays,
   sortStageHistory,
+  getEffectiveCycleConfig,
   inferBranchFromStageSelection,
   buildStageEntryForWeek,
   ensureStageChemoPlan
 } from '../derive.js';
 import { esc, openSheet, closeOverlay, showToast } from '../ui.js';
 
-const SHARED_POST_STAGES = new Set(['interim', 'reind', 'maint1', 'maint2']);
+const IHR_SHARED_POST_STAGES = new Set(['interim', 'reind', 'maint1', 'maint2']);
 
-function buildWeekOptionsHTML(stageId, protocol) {
-  if (stageId === 'interim') {
-    const weeks = protocol?.stagesById?.interim?.weeks || [];
-    if (weeks.length > 0) {
-      return weeks
-        .map((w) => `<option value="${esc(w.week)}">第 ${esc(w.week)} 周（${esc(w.title || `W${w.week} · ${w.drugTag || ''}`)}）</option>`)
-        .join('');
-    }
-    return Array.from({ length: 18 }, (_, i) => i + 1)
-      .map((w) => `<option value="${w}">第 ${w} 周（W${w}）</option>`)
-      .join('');
-  }
-  if (stageId === 'reind') {
-    const weeks = protocol?.stagesById?.reind?.weeks || [
-      { week: 19, title: 'W19 · HD-Ara-C + DEX + VCR + PEG-ASP' },
-      { week: 20, title: 'W20 · VCR 周（停 DEX）' },
-      { week: 21, title: 'W21 · DEX + VCR 周' }
-    ];
-    return weeks
+function buildWeekOptionsHTML(stage, stageId) {
+  if (!stage) return '';
+  if (Array.isArray(stage.weeks) && stage.weeks.length > 0) {
+    return stage.weeks
       .map((w) => `<option value="${esc(w.week)}">第 ${esc(w.week)} 周（${esc(w.title || `W${w.week}`)}）</option>`)
       .join('');
   }
-  return '';
+  if (Array.isArray(stage.weekRange) && stage.weekRange.length === 2) {
+    const [wMin, wMax] = stage.weekRange.map(Number);
+    const out = [];
+    for (let w = wMin; w <= wMax; w++) {
+      const sc = (stage.subCycles || []).find((c) => w >= Number(c.weekStart) && w <= Number(c.weekEnd));
+      const tag = sc?.label || sc?.drugTag || sc?.drug || `W${w}`;
+      out.push(`<option value="${w}">第 ${w} 周（${esc(tag)}）</option>`);
+    }
+    return out.join('');
+  }
+  return `<option value="1">第 1 周（${esc(stageId)}）</option>`;
 }
 
-export function openNewPatientModal(ctx) {
-  const today = todayStr();
-  const stages = ctx.protocol?.stages || [];
-  const fopts = ctx.protocol?.formOptions || {};
-  const riskOpts = fopts.riskGroup || [
-    { value: 'IR', label: '中危 (IR)' },
-    { value: 'HR', label: '高危 (HR)' },
-    { value: 'LR', label: '低危 (LR)' }
-  ];
-  const immOpts = fopts.immunophenotype || ['Common B-ALL', 'Pre-B-ALL', 'Pro-B-ALL', 'Mature B-ALL', 'B-ALL (NOS)'];
-  const cnsOpts = fopts.cnsStatus || ['CNS1', 'CNS2', 'CNS3', 'TLP+ (损伤伴幼稚)', 'TLP- (损伤阴性)'];
-  const fusionOpts = fopts.fusionGenes || ['阴性', 'ETV6-RUNX1', 'TCF3-PBX1', 'MLLr / KMT2A', 'Ph-like', 'MEF2D重排', 'ZNF384重排', 'DUX4重排', 'PAX5变异'];
-
-  const stageOptionsHTML = stages
-    .map((s) => `<option value="${esc(s.id)}">${esc(s.name)}（标准 ${s.durationDays} 天）</option>`)
+function buildCycleOptionsHTML(stage) {
+  if (!stage?.cycleConfig) return '';
+  const eff = getEffectiveCycleConfig(stage, null);
+  return Array.from({ length: eff.totalCycles }, (_, i) => i + 1)
+    .map((n) => {
+      let extra = '';
+      if (stage.id === 'maint2' && n === 8) extra = '（42天·无IV）';
+      else if (stage.id === 't_maint2') extra = n <= 5 ? '（8周·含IV）' : '（7周·纯口服）';
+      return `<option value="${n}">第 ${n} / ${eff.totalCycles} 周期${extra}</option>`;
+    })
     .join('');
+}
+
+export function openNewPatientModal(ctx, presetProtocolId = null) {
+  const today = todayStr();
+  const protocolsMap = ctx.protocols && Object.keys(ctx.protocols).length > 0
+    ? ctx.protocols
+    : { [ctx.protocol?.id || DEFAULT_PROTOCOL_ID]: ctx.protocol };
+
+  let selectedPid = (presetProtocolId && protocolsMap[presetProtocolId])
+    ? presetProtocolId
+    : (ctx.activeProtocolId && protocolsMap[ctx.activeProtocolId] ? ctx.activeProtocolId : DEFAULT_PROTOCOL_ID);
+  let selectedTSub = 'non-ETP'; // 'ETP' | 'non-ETP'
+  let currStartManuallyEdited = false;
+  let lastWeekStage = '';
+  let lastCycleStage = '';
+  let priorStartDrafts = {};
+
+  const getActiveProto = () => protocolsMap[selectedPid] || ctx.protocol;
 
   const bodyHTML = `
     <div id="patient-form-err" class="form-error" style="display:none"></div>
     <form id="new-patient-form" novalidate>
+      <div class="form-group">
+        <label class="form-label">所属治疗方案<span class="req">*</span></label>
+        <div class="proto-switch-bar" id="np-proto-bar" style="margin-bottom:4px">
+          ${PROTOCOL_REGISTRY.filter((r) => Boolean(protocolsMap[r.id])).map((reg) => {
+            const pObj = protocolsMap[reg.id];
+            return `
+              <button type="button" class="proto-pill ${selectedPid === reg.id ? 'active' : ''}" data-np-proto="${esc(reg.id)}">
+                <span class="proto-dot" style="background:${esc(pObj?.accentColor || reg.accentColor)}"></span>
+                <span>${esc(pObj?.shortName || reg.shortName)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="form-group" id="np-tsub-wrap" style="display:none">
+        <label class="form-label">T-ALL 免疫分型主线<span class="req">*</span></label>
+        <div class="segmented-control" style="grid-template-columns:1fr 1fr;margin-bottom:0">
+          <button type="button" class="seg-btn" data-np-tsub="non-ETP">non-ETP 主线（联用Das）</button>
+          <button type="button" class="seg-btn" data-np-tsub="ETP">ETP / near-ETP（联用VEN）</button>
+        </div>
+      </div>
+
       <div class="form-row-2">
         <div class="form-group">
           <label class="form-label" for="np-initials">姓名缩写<span class="req">*</span></label>
@@ -85,9 +125,15 @@ export function openNewPatientModal(ctx) {
         </div>
       </div>
 
-      <div class="form-group">
-        <label class="form-label" for="np-enroll">入组日期<span class="req">*</span></label>
-        <input id="np-enroll" class="form-input" type="date" value="${esc(today)}" required>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="np-enroll">入组日期<span class="req">*</span></label>
+          <input id="np-enroll" class="form-input" type="date" value="${esc(today)}" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="np-phone">家属联系电话（选填）</label>
+          <input id="np-phone" class="form-input" type="tel" inputmode="tel" placeholder="如 13800138000">
+        </div>
       </div>
 
       <hr style="border:none;border-top:0.5px solid var(--separator);margin:12px 0">
@@ -95,7 +141,7 @@ export function openNewPatientModal(ctx) {
 
       <div class="form-group">
         <label class="form-label" for="np-curr-stage">当前所在阶段<span class="req">*</span></label>
-        <select id="np-curr-stage" class="form-select">${stageOptionsHTML}</select>
+        <select id="np-curr-stage" class="form-select"></select>
       </div>
 
       <div class="form-group" id="np-shared-branch-wrap" style="display:none">
@@ -104,6 +150,16 @@ export function openNewPatientModal(ctx) {
           <option value="A">随机 A 组（Blina28 + HD-MTX×3）</option>
           <option value="B">随机 B 组（Blina14 + HD-MTX×3 + Blina14）</option>
           <option value="nonrandom">非随机分支（mini-CVD+VEN + CAT + HD-MTX×4）</option>
+        </select>
+      </div>
+
+      <div class="form-group" id="np-tline-wrap" style="display:none">
+        <label class="form-label" for="np-tline">T-ALL 前序支线<span class="req">*</span></label>
+        <select id="np-tline" class="form-select">
+          <option value="t_nonetp_das">non-ETP · D46&lt;0.01%（CAT+达沙替尼）</option>
+          <option value="t_nonetp_hht_a">non-ETP · HHT 随机 A 组 (1 mg/m²)</option>
+          <option value="t_nonetp_hht_b">non-ETP · HHT 随机 B 组 (2 mg/m²)</option>
+          <option value="t_etp">ETP / near-ETP 主线</option>
         </select>
       </div>
 
@@ -119,6 +175,11 @@ export function openNewPatientModal(ctx) {
       <div class="form-group" id="np-week-wrap" style="display:none">
         <label class="form-label" for="np-week-sel">当前具体周次<span class="req">*</span></label>
         <select id="np-week-sel" class="form-select"></select>
+      </div>
+
+      <div class="form-group" id="np-cycle-wrap" style="display:none">
+        <label class="form-label" for="np-cycle-sel">当前所处周期<span class="req">*</span></label>
+        <select id="np-cycle-sel" class="form-select"></select>
       </div>
 
       <div class="form-group">
@@ -148,21 +209,110 @@ export function openNewPatientModal(ctx) {
         <input id="np-bed" class="form-input" type="text" placeholder="如 12（留空则为院外随访状态）">
       </div>
 
-      <!-- Q1 诊断高频一键胶囊选择 -->
+      <div id="np-diag-chips-region"></div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%;margin-top:6px">保存患者并生成执行矩阵</button>
+    </form>
+  `;
+
+  const computeEffectiveCurrentEntry = (container) => {
+    const proto = getActiveProto();
+    const stageId = container.querySelector('#np-curr-stage').value;
+    const st = proto?.stagesById?.[stageId];
+    const rawDate = container.querySelector('#np-curr-start').value;
+    if (!parseYMD(rawDate) || !st) return null;
+
+    if (Array.isArray(st.weekRange) && st.weekRange.length === 2) {
+      const w = Number(container.querySelector('#np-week-sel').value);
+      return buildStageEntryForWeek(stageId, w, rawDate, proto);
+    }
+    if (st.cycleConfig) {
+      const eff = getEffectiveCycleConfig(st, null);
+      const cIdx = Math.max(1, Math.min(eff.totalCycles, Number(container.querySelector('#np-cycle-sel').value) || 1));
+      if (cIdx === 1) {
+        return { stageId, startDate: rawDate, endDate: null, stageNotes: [] };
+      }
+      let daysBefore = 0;
+      for (let k = 0; k < cIdx - 1; k++) daysBefore += eff.cycleDaysList[k];
+      return {
+        stageId,
+        startDate: addDays(rawDate, -daysBefore),
+        endDate: null,
+        subStarts: { [`c${cIdx}`]: rawDate },
+        stageNotes: []
+      };
+    }
+    return { stageId, startDate: rawDate, endDate: null, stageNotes: [] };
+  };
+
+  const updateWeekOrCycleHint = (container) => {
+    const proto = getActiveProto();
+    const stageId = container.querySelector('#np-curr-stage').value;
+    const st = proto?.stagesById?.[stageId];
+    const hintEl = container.querySelector('#np-week-calc-hint');
+    const lblEl = container.querySelector('#np-curr-start-label');
+
+    if (st && Array.isArray(st.weekRange) && st.weekRange.length === 2) {
+      const w = Number(container.querySelector('#np-week-sel').value);
+      lblEl.innerHTML = `第 ${w} 周（W${w}）开始日期<span class="req">*</span>`;
+      const entry = computeEffectiveCurrentEntry(container);
+      if (entry) {
+        const subPairs = Object.entries(entry.subStarts || {}).map(([k, v]) => `${k}=${v}`).join('，');
+        hintEl.textContent = `自动换算：本阶段起始 ${entry.startDate}${subPairs ? `（周期锚点 ${subPairs}）` : ''}`;
+        hintEl.style.display = 'block';
+      } else {
+        hintEl.style.display = 'none';
+      }
+    } else if (st && st.cycleConfig) {
+      const cIdx = Number(container.querySelector('#np-cycle-sel').value) || 1;
+      lblEl.innerHTML = `第 ${cIdx} 周期开始日期<span class="req">*</span>`;
+      const entry = computeEffectiveCurrentEntry(container);
+      if (entry && cIdx > 1) {
+        hintEl.textContent = `自动换算：本阶段首周期起始 ${entry.startDate}（第${cIdx}周期锚点 c${cIdx}=${entry.subStarts?.[`c${cIdx}`]}）`;
+        hintEl.style.display = 'block';
+      } else {
+        hintEl.style.display = 'none';
+      }
+    } else {
+      lblEl.innerHTML = '当前阶段开始日期<span class="req">*</span>';
+      hintEl.style.display = 'none';
+    }
+  };
+
+  const renderDiagRegion = (container) => {
+    const proto = getActiveProto();
+    const fopts = proto?.formOptions || {};
+    const riskOpts = fopts.riskGroup || [
+      { value: 'IR', label: '中危 (IR)' },
+      { value: 'HR', label: '高危 (HR)' },
+      { value: 'LR', label: '低危 (LR)' }
+    ];
+    const immOpts = fopts.immunophenotype || ['Common B-ALL', 'Pre-B-ALL', 'Pro-B-ALL'];
+    const cnsOpts = fopts.cnsStatus || ['CNS1', 'CNS2', 'CNS3', 'TLP+ (损伤伴幼稚)', 'TLP- (损伤阴性)'];
+    const fusionOpts = fopts.fusionGenes || ['阴性', 'ETV6-RUNX1', 'TCF3-PBX1', 'MLLr / KMT2A', 'Ph-like'];
+
+    const defaultRisk = selectedPid === LR_PROTOCOL_ID ? 'LR' : (selectedPid === TALL_PROTOCOL_ID ? 'HR' : '');
+    const defaultImm = selectedPid === TALL_PROTOCOL_ID
+      ? (selectedTSub === 'ETP' ? 'ETP-ALL' : '皮质型 T-ALL (Cortical)')
+      : '';
+
+    const region = container.querySelector('#np-diag-chips-region');
+    if (!region) return;
+    region.innerHTML = `
       <div class="form-group">
         <label class="form-label" for="np-risk">危险度分组</label>
         <div class="quick-opt-chips">
-          ${riskOpts.map((ro) => `<button type="button" class="quick-chip" data-np-fill="#np-risk" data-np-val="${esc(ro.value)}">${esc(ro.label)}</button>`).join('')}
+          ${riskOpts.map((ro) => `<button type="button" class="quick-chip ${defaultRisk === ro.value ? 'active' : ''}" data-np-fill="#np-risk" data-np-val="${esc(ro.value)}">${esc(ro.label)}</button>`).join('')}
         </div>
-        <input id="np-risk" class="form-input" type="text" placeholder="点选上方 IR / HR 或自由输入">
+        <input id="np-risk" class="form-input" type="text" placeholder="点选危险度或自由输入" value="${esc(defaultRisk)}">
       </div>
 
       <div class="form-group">
         <label class="form-label" for="np-imm">免疫分型（选填）</label>
         <div class="quick-opt-chips">
-          ${immOpts.map((v) => `<button type="button" class="quick-chip" data-np-fill="#np-imm" data-np-val="${esc(v)}">${esc(v)}</button>`).join('')}
+          ${immOpts.map((v) => `<button type="button" class="quick-chip ${defaultImm === v ? 'active' : ''}" data-np-fill="#np-imm" data-np-val="${esc(v)}">${esc(v)}</button>`).join('')}
         </div>
-        <input id="np-imm" class="form-input" type="text" placeholder="点选常见分型或自由输入">
+        <input id="np-imm" class="form-input" type="text" placeholder="点选常见分型或自由输入" value="${esc(defaultImm)}">
       </div>
 
       <div class="form-group">
@@ -174,79 +324,108 @@ export function openNewPatientModal(ctx) {
       </div>
 
       <div class="form-group">
-        <label class="form-label" for="np-fusion">融合基因（选填）</label>
+        <label class="form-label" for="np-fusion">${selectedPid === TALL_PROTOCOL_ID ? '基因突变 / 融合基因（选填）' : '融合基因（选填，B-ALL排除Ph+）'}</label>
         <div class="quick-opt-chips">
           ${fusionOpts.map((v) => `<button type="button" class="quick-chip" data-np-fill="#np-fusion" data-np-val="${esc(v)}">${esc(v)}</button>`).join('')}
         </div>
-        <input id="np-fusion" class="form-input" type="text" placeholder="点选常见融合基因或输入报告">
+        <input id="np-fusion" class="form-input" type="text" placeholder="点选常见基因或输入报告">
       </div>
+    `;
 
-      <button type="submit" class="btn btn-primary" style="width:100%;margin-top:6px">保存患者并生成执行矩阵</button>
-    </form>
-  `;
-
-  let currStartManuallyEdited = false;
-  let lastWeekStage = '';
-  const priorStartDrafts = {};
-
-  const computeEffectiveCurrentEntry = (container) => {
-    const stageId = container.querySelector('#np-curr-stage').value;
-    const rawDate = container.querySelector('#np-curr-start').value;
-    if (!parseYMD(rawDate)) return null;
-    if (stageId === 'interim' || stageId === 'reind') {
-      const w = Number(container.querySelector('#np-week-sel').value);
-      return buildStageEntryForWeek(stageId, w, rawDate, ctx.protocol);
-    }
-    return { stageId, startDate: rawDate, endDate: null, stageNotes: [] };
+    region.querySelectorAll('[data-np-fill]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetSel = btn.getAttribute('data-np-fill');
+        const val = btn.getAttribute('data-np-val');
+        const inp = region.querySelector(targetSel);
+        if (inp) {
+          inp.value = inp.value === val ? '' : val;
+          region.querySelectorAll(`[data-np-fill="${targetSel}"]`).forEach((b) => {
+            b.classList.toggle('active', b.getAttribute('data-np-val') === inp.value);
+          });
+        }
+      });
+    });
   };
 
-  const updateWeekHint = (container) => {
-    const stageId = container.querySelector('#np-curr-stage').value;
-    const hintEl = container.querySelector('#np-week-calc-hint');
-    const lblEl = container.querySelector('#np-curr-start-label');
-    if (stageId === 'interim' || stageId === 'reind') {
-      const w = Number(container.querySelector('#np-week-sel').value);
-      lblEl.innerHTML = `第 ${w} 周（W${w}）开始日期<span class="req">*</span>`;
-      const entry = computeEffectiveCurrentEntry(container);
-      if (entry) {
-        const subPairs = Object.entries(entry.subStarts || {}).map(([k, v]) => `${k}=${v}`).join('，');
-        hintEl.textContent = `自动换算：本阶段起始 ${entry.startDate}${subPairs ? `（周期锚点 ${subPairs}）` : ''}`;
-        hintEl.style.display = 'block';
+  const rebuildStageSelect = (container) => {
+    const proto = getActiveProto();
+    const stageSel = container.querySelector('#np-curr-stage');
+    const tsubWrap = container.querySelector('#np-tsub-wrap');
+    if (!proto || !stageSel) return;
+
+    tsubWrap.style.display = selectedPid === TALL_PROTOCOL_ID ? '' : 'none';
+    container.querySelectorAll('[data-np-tsub]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-np-tsub') === selectedTSub);
+    });
+
+    let visibleStages = proto.stages || [];
+    if (selectedPid === TALL_PROTOCOL_ID) {
+      if (selectedTSub === 'ETP') {
+        visibleStages = visibleStages.filter((s) => !s.id.startsWith('t_nonetp_'));
       } else {
-        hintEl.style.display = 'none';
+        visibleStages = visibleStages.filter((s) => !s.id.startsWith('t_etp_'));
       }
-    } else {
-      lblEl.innerHTML = '当前阶段开始日期<span class="req">*</span>';
-      hintEl.style.display = 'none';
     }
+
+    stageSel.innerHTML = visibleStages
+      .map((s) => `<option value="${esc(s.id)}">${esc(s.name)}（标准 ${s.durationDays} 天）</option>`)
+      .join('');
+    lastWeekStage = '';
+    lastCycleStage = '';
+    priorStartDrafts = {};
   };
 
   const renderPriorList = (container) => {
+    const proto = getActiveProto();
     const stageId = container.querySelector('#np-curr-stage').value;
+    const st = proto?.stagesById?.[stageId];
     const branchSel = container.querySelector('#np-shared-branch').value;
+    const tLineSel = container.querySelector('#np-tline').value;
     const sharedWrap = container.querySelector('#np-shared-branch-wrap');
+    const tlineWrap = container.querySelector('#np-tline-wrap');
     const catArmWrap = container.querySelector('#np-cat-arm-wrap');
     const weekWrap = container.querySelector('#np-week-wrap');
     const weekSel = container.querySelector('#np-week-sel');
+    const cycleWrap = container.querySelector('#np-cycle-wrap');
+    const cycleSel = container.querySelector('#np-cycle-sel');
     const priorBox = container.querySelector('#np-prior-stages-box');
 
-    sharedWrap.style.display = SHARED_POST_STAGES.has(stageId) ? '' : 'none';
-    catArmWrap.style.display = stageId === 'cat_ind' ? '' : 'none';
+    sharedWrap.style.display = selectedPid === IHR_PROTOCOL_ID && IHR_SHARED_POST_STAGES.has(stageId) ? '' : 'none';
+    const showTLine = selectedPid === TALL_PROTOCOL_ID && (
+      stageId === 't_maint1' || stageId === 't_maint2' ||
+      stageId.startsWith('t_nonetp_hdmtx') || stageId === 't_nonetp_interim' || stageId === 't_nonetp_reind'
+    );
+    tlineWrap.style.display = showTLine ? '' : 'none';
+    catArmWrap.style.display = selectedPid === IHR_PROTOCOL_ID && stageId === 'cat_ind' ? '' : 'none';
 
-    if (stageId === 'interim' || stageId === 'reind') {
+    const hasWeeks = Boolean(st && Array.isArray(st.weekRange) && st.weekRange.length === 2);
+    const hasCycles = Boolean(st && st.cycleConfig);
+
+    if (hasWeeks) {
       weekWrap.style.display = '';
+      cycleWrap.style.display = 'none';
       if (lastWeekStage !== stageId) {
-        weekSel.innerHTML = buildWeekOptionsHTML(stageId, ctx.protocol);
+        weekSel.innerHTML = buildWeekOptionsHTML(st, stageId);
         lastWeekStage = stageId;
+      }
+    } else if (hasCycles) {
+      weekWrap.style.display = 'none';
+      cycleWrap.style.display = '';
+      if (lastCycleStage !== stageId) {
+        cycleSel.innerHTML = buildCycleOptionsHTML(st);
+        lastCycleStage = stageId;
       }
     } else {
       weekWrap.style.display = 'none';
+      cycleWrap.style.display = 'none';
       lastWeekStage = '';
+      lastCycleStage = '';
     }
 
-    updateWeekHint(container);
+    updateWeekOrCycleHint(container);
 
-    const { path } = inferBranchFromStageSelection(stageId, branchSel);
+    const effectiveTLine = showTLine ? tLineSel : (selectedTSub === 'ETP' ? 't_etp' : 't_nonetp_das');
+    const { path } = inferBranchFromStageSelection(stageId, branchSel, selectedPid, { tLine: effectiveTLine });
     const priorIds = path.slice(0, -1);
 
     if (priorIds.length === 0) {
@@ -263,19 +442,19 @@ export function openNewPatientModal(ctx) {
       </div>
       <div style="display:flex;flex-direction:column;gap:6px">
         ${priorIds.map((pid) => {
-          const st = ctx.protocol.stagesById[pid];
+          const pst = proto?.stagesById?.[pid];
           const val = priorStartDrafts[pid] || '';
           return `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
               <label style="font-size:12.5px;color:var(--text-secondary);flex:1;min-width:0" for="np-prior-${esc(pid)}">
-                ${esc(st?.short || st?.name || pid)} <span style="font-size:11px;color:var(--text-tertiary)">(${st?.durationDays || '?'}d)</span>
+                ${esc(pst?.short || pst?.name || pid)} <span style="font-size:11px;color:var(--text-tertiary)">(${pst?.durationDays || '?'}d)</span>
               </label>
               <input id="np-prior-${esc(pid)}" data-prior-stage="${esc(pid)}" class="form-input" style="width:152px;padding:6px 8px;font-size:16px;background:var(--bg-card)" type="date" value="${esc(val)}">
             </div>
           `;
         }).join('')}
       </div>
-      <div class="form-hint" style="margin-top:6px">填写后将自动计算相邻阶段起止日；未填项可在「基本资料与阶段时间」子页随时补录。</div>
+      <div class="form-hint" style="margin-top:6px">填写后自动计算相邻阶段起止日；未填项可在「基本资料与阶段时间」子页随时补录。</div>
     `;
 
     priorBox.querySelectorAll('[data-prior-stage]').forEach((inp) => {
@@ -290,18 +469,20 @@ export function openNewPatientModal(ctx) {
       let cursor = curEntry.startDate;
       for (let i = priorIds.length - 1; i >= 0; i--) {
         const pid = priorIds[i];
-        const dur = Number(ctx.protocol.stagesById[pid]?.durationDays) || 14;
+        const dur = Number(proto?.stagesById?.[pid]?.durationDays) || 14;
         cursor = addDays(cursor, -dur);
         priorStartDrafts[pid] = cursor;
       }
-      if (priorStartDrafts.pvdl) {
-        container.querySelector('#np-enroll').value = priorStartDrafts.pvdl;
+      const firstSid = priorIds[0];
+      if (firstSid && priorStartDrafts[firstSid]) {
+        container.querySelector('#np-enroll').value = priorStartDrafts[firstSid];
       }
       renderPriorList(container);
     });
   };
 
   const handleSubmit = async (container) => {
+    const proto = getActiveProto();
     const errBox = container.querySelector('#patient-form-err');
     const showErr = (msg) => {
       errBox.textContent = msg;
@@ -313,15 +494,17 @@ export function openNewPatientModal(ctx) {
     const sex = container.querySelector('#np-sex').value;
     const birthDate = container.querySelector('#np-birth').value;
     const enrollDate = container.querySelector('#np-enroll').value;
+    const phone = container.querySelector('#np-phone').value.trim();
     const currStageId = container.querySelector('#np-curr-stage').value;
     const rawStartInput = container.querySelector('#np-curr-start').value;
     const sharedBranch = container.querySelector('#np-shared-branch').value;
+    const tLineSel = container.querySelector('#np-tline').value;
     const catArm = container.querySelector('#np-cat-arm').value;
     const bed = container.querySelector('#np-bed').value.trim();
-    const riskGroup = container.querySelector('#np-risk').value.trim();
-    const immunophenotype = container.querySelector('#np-imm').value.trim();
-    const cnsStatus = container.querySelector('#np-cns').value.trim();
-    const fusionGenes = container.querySelector('#np-fusion').value.trim();
+    const riskGroup = container.querySelector('#np-risk')?.value.trim() || '';
+    const immunophenotype = container.querySelector('#np-imm')?.value.trim() || '';
+    const cnsStatus = container.querySelector('#np-cns')?.value.trim() || '';
+    const fusionGenes = container.querySelector('#np-fusion')?.value.trim() || '';
     const heightRaw = container.querySelector('#np-height').value.trim();
     const weightRaw = container.querySelector('#np-weight').value.trim();
 
@@ -330,9 +513,9 @@ export function openNewPatientModal(ctx) {
     if (sex !== 'M' && sex !== 'F') return showErr('请选择性别');
     if (!parseYMD(birthDate)) return showErr('请选择有效的出生日期');
     if (!parseYMD(enrollDate)) return showErr('请选择有效的入组日期');
-    if (!parseYMD(rawStartInput)) return showErr('请设置当前阶段/周次的开始日期');
-    if (/bcr-abl|ph\+/i.test(fusionGenes)) {
-      return showErr('提示：CCCG-I/HR-B-ALL-2025 方案排除 Ph+ (BCR-ABL1) 患儿，请核对融合基因');
+    if (!parseYMD(rawStartInput)) return showErr('请设置当前阶段/周次/周期的开始日期');
+    if (selectedPid !== TALL_PROTOCOL_ID && /bcr-abl|ph\+/i.test(fusionGenes)) {
+      return showErr('提示：CCCG-B-ALL-2025 方案排除 Ph+ (BCR-ABL1) 患儿，请核对融合基因');
     }
 
     const currentEntry = computeEffectiveCurrentEntry(container);
@@ -340,12 +523,17 @@ export function openNewPatientModal(ctx) {
       return showErr('无法计算当前阶段开始日期，请检查日期输入');
     }
     if (birthDate > enrollDate) return showErr('出生日期不能晚于入组日期');
-    if (currentEntry.startDate < birthDate) return showErr('阶段换算开始日期早于出生日期，请核对周次或日期');
+    if (currentEntry.startDate < birthDate) return showErr('阶段换算开始日期早于出生日期，请核对周次/周期或日期');
 
-    const branchInfo = inferBranchFromStageSelection(currStageId, sharedBranch);
+    const showTLine = selectedPid === TALL_PROTOCOL_ID && (
+      currStageId === 't_maint1' || currStageId === 't_maint2' ||
+      currStageId.startsWith('t_nonetp_hdmtx') || currStageId === 't_nonetp_interim' || currStageId === 't_nonetp_reind'
+    );
+    const effectiveTLine = showTLine ? tLineSel : (selectedTSub === 'ETP' ? 't_etp' : 't_nonetp_das');
+    const branchInfo = inferBranchFromStageSelection(currStageId, sharedBranch, selectedPid, { tLine: effectiveTLine });
     let randomized = branchInfo.randomized;
     let arm = branchInfo.arm;
-    if (currStageId === 'cat_ind' && (catArm === 'A' || catArm === 'B')) {
+    if (selectedPid === IHR_PROTOCOL_ID && currStageId === 'cat_ind' && (catArm === 'A' || catArm === 'B')) {
       arm = catArm;
     }
 
@@ -364,13 +552,15 @@ export function openNewPatientModal(ctx) {
 
     for (let i = 1; i < rawEntries.length; i++) {
       if (diffDays(rawEntries[i - 1].startDate, rawEntries[i].startDate) < 0) {
-        const prevName = ctx.protocol.stagesById[rawEntries[i - 1].stageId]?.short || rawEntries[i - 1].stageId;
-        const nextName = ctx.protocol.stagesById[rawEntries[i].stageId]?.short || rawEntries[i].stageId;
+        const prevName = proto?.stagesById?.[rawEntries[i - 1].stageId]?.short || rawEntries[i - 1].stageId;
+        const nextName = proto?.stagesById?.[rawEntries[i].stageId]?.short || rawEntries[i].stageId;
         return showErr(`阶段「${nextName}」（${rawEntries[i].startDate}）不能早于前序阶段「${prevName}」（${rawEntries[i - 1].startDate}）`);
       }
     }
 
-    if (currStageId !== 'interim' && currStageId !== 'reind' && rawEntries.length === 1 && currentEntry.startDate < enrollDate) {
+    const curStDef = proto?.stagesById?.[currStageId];
+    const isSubScaledStage = Boolean(curStDef && (curStDef.weekRange || curStDef.cycleConfig));
+    if (!isSubScaledStage && rawEntries.length === 1 && currentEntry.startDate < enrollDate) {
       return showErr('当前阶段开始日期不能早于入组日期');
     }
 
@@ -420,9 +610,19 @@ export function openNewPatientModal(ctx) {
       });
     }
 
+    const protocolOptions = {
+      tSubtype: selectedPid === TALL_PROTOCOL_ID
+        ? (branchInfo.tSubtype === 'etp' ? 'ETP' : 'non-ETP')
+        : null,
+      tNonEtpD46Branch: selectedPid === TALL_PROTOCOL_ID ? (branchInfo.tNonEtpD46Branch || null) : null,
+      lrMaint2Mode: 'standard'
+    };
+
     const isoNow = nowISO();
     const patient = {
       id: genId('p'),
+      protocolId: selectedPid,
+      phone,
       initials,
       mrn,
       sex,
@@ -433,11 +633,14 @@ export function openNewPatientModal(ctx) {
         riskGroup,
         fusionGenes,
         karyotype: '',
-        cnsStatus
+        cnsStatus,
+        ...(selectedPid === TALL_PROTOCOL_ID ? { tSubtype: branchInfo.tSubtype || (selectedTSub === 'ETP' ? 'etp' : 'non_etp') } : {})
       },
       enrollDate: effectiveEnrollDate,
       randomized,
       arm,
+      protocolOptions,
+      protocolTransitions: [],
       stageHistory: sortStageHistory(stageHistory),
       admissions,
       archived: false,
@@ -454,20 +657,20 @@ export function openNewPatientModal(ctx) {
     };
 
     const openEntry = patient.stageHistory.find((s) => !s.endDate);
-    const stageDef = ctx.protocol?.stagesById?.[currStageId];
-    if (openEntry && stageDef) {
-      ensureStageChemoPlan(patient, openEntry, stageDef, ctx.protocol, today);
+    if (openEntry && curStDef) {
+      ensureStageChemoPlan(patient, openEntry, curStDef, proto, today);
     }
 
     const saved = await ctx.savePatient(patient);
     if (!saved) return;
+    await ctx.setActiveProtocol?.(selectedPid);
     closeOverlay();
-    showToast('已保存患者并生成本阶段执行矩阵');
+    showToast(`已保存 ${proto?.shortName || ''} 患者并生成本阶段执行矩阵`);
     ctx.openPatient(patient.id);
   };
 
   openSheet({
-    title: '新建患者',
+    title: '新建患者（支持三方案）',
     bodyHTML,
     rightActionText: '保存',
     onRightAction: (container) => handleSubmit(container),
@@ -475,45 +678,73 @@ export function openNewPatientModal(ctx) {
       const enrollInp = container.querySelector('#np-enroll');
       const stageSel = container.querySelector('#np-curr-stage');
       const branchSel = container.querySelector('#np-shared-branch');
+      const tLineSel = container.querySelector('#np-tline');
       const weekSel = container.querySelector('#np-week-sel');
+      const cycleSel = container.querySelector('#np-cycle-sel');
       const currStartInp = container.querySelector('#np-curr-start');
 
-      container.querySelectorAll('[data-np-fill]').forEach((btn) => {
+      const refreshAllForProtocol = () => {
+        container.querySelectorAll('[data-np-proto]').forEach((b) => {
+          b.classList.toggle('active', b.getAttribute('data-np-proto') === selectedPid);
+        });
+        if (tLineSel) {
+          tLineSel.value = selectedTSub === 'ETP' ? 't_etp' : 't_nonetp_das';
+        }
+        rebuildStageSelect(container);
+        renderDiagRegion(container);
+        renderPriorList(container);
+      };
+
+      container.querySelectorAll('[data-np-proto]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const targetSel = btn.getAttribute('data-np-fill');
-          const val = btn.getAttribute('data-np-val');
-          const inp = container.querySelector(targetSel);
-          if (inp) {
-            inp.value = inp.value === val ? '' : val;
-            container.querySelectorAll(`[data-np-fill="${targetSel}"]`).forEach((b) => {
-              b.classList.toggle('active', b.getAttribute('data-np-val') === inp.value);
-            });
+          const pid = btn.getAttribute('data-np-proto');
+          if (pid && pid !== selectedPid) {
+            selectedPid = pid;
+            refreshAllForProtocol();
+          }
+        });
+      });
+
+      container.querySelectorAll('[data-np-tsub]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sub = btn.getAttribute('data-np-tsub');
+          if (sub && sub !== selectedTSub) {
+            selectedTSub = sub;
+            refreshAllForProtocol();
           }
         });
       });
 
       currStartInp.addEventListener('input', () => {
         currStartManuallyEdited = true;
-        updateWeekHint(container);
+        updateWeekOrCycleHint(container);
       });
 
+      const isInitialFirstStage = () => {
+        const proto = getActiveProto();
+        const firstId = proto?.stages?.[0]?.id;
+        return stageSel.value === firstId || stageSel.value === 't_nonetp_ind' || stageSel.value === 't_etp_ind';
+      };
+
       enrollInp.addEventListener('change', () => {
-        if (stageSel.value === 'pvdl' && !currStartManuallyEdited && parseYMD(enrollInp.value)) {
+        if (isInitialFirstStage() && !currStartManuallyEdited && parseYMD(enrollInp.value)) {
           currStartInp.value = enrollInp.value;
         }
       });
 
       stageSel.addEventListener('change', () => {
-        if (stageSel.value === 'pvdl' && !currStartManuallyEdited && parseYMD(enrollInp.value)) {
+        if (isInitialFirstStage() && !currStartManuallyEdited && parseYMD(enrollInp.value)) {
           currStartInp.value = enrollInp.value;
         }
         renderPriorList(container);
       });
 
       branchSel.addEventListener('change', () => renderPriorList(container));
-      weekSel.addEventListener('change', () => updateWeekHint(container));
+      tLineSel.addEventListener('change', () => renderPriorList(container));
+      weekSel.addEventListener('change', () => updateWeekOrCycleHint(container));
+      cycleSel.addEventListener('change', () => updateWeekOrCycleHint(container));
 
-      renderPriorList(container);
+      refreshAllForProtocol();
 
       container.querySelector('#new-patient-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -551,6 +782,10 @@ export function openEditBasicModal(patient, ctx) {
           <input id="eb-birth" class="form-input" type="date" max="${esc(today)}" value="${esc(patient.birthDate)}" required>
         </div>
       </div>
+      <div class="form-group">
+        <label class="form-label" for="eb-phone">家属联系电话（选填，点击可拨号，复制摘要自动隐藏）</label>
+        <input id="eb-phone" class="form-input" type="tel" inputmode="tel" placeholder="如 13800138000" value="${esc(patient.phone || '')}">
+      </div>
       <button type="submit" class="btn btn-primary" style="width:100%">保存修改</button>
     </form>
   `;
@@ -561,6 +796,7 @@ export function openEditBasicModal(patient, ctx) {
     const mrn = container.querySelector('#eb-mrn').value.trim();
     const sex = container.querySelector('#eb-sex').value;
     const birthDate = container.querySelector('#eb-birth').value;
+    const phone = container.querySelector('#eb-phone').value.trim();
 
     if (!initials || !mrn || !parseYMD(birthDate)) {
       errBox.textContent = '请完整填写缩写、住院号与有效出生日期';
@@ -579,12 +815,13 @@ export function openEditBasicModal(patient, ctx) {
       mrn,
       sex,
       birthDate,
+      phone,
       updatedAt: nowISO()
     };
     const ok = await ctx.savePatient(updated);
     if (!ok) return;
     closeOverlay();
-    showToast('已保存');
+    showToast('已保存基本信息');
   };
 
   openSheet({

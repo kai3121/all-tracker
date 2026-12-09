@@ -1,7 +1,7 @@
 {
-  "name": "I/HR B-ALL 治疗进度追踪",
+  "name": "儿童 ALL 治疗进度追踪",
   "short_name": "ALL追踪",
-  "description": "儿童 I/HR B-ALL 方案临床进度与查房追踪工具",
+  "description": "CCCG-2025 儿童中高危 B-ALL、低危 B-ALL 与 T-ALL 三方案临床进度与查房追踪工具",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

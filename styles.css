@@ -3037,3 +3037,579 @@ button {
   border-left: 3.5px solid var(--red);
   background: rgba(255, 59, 48, 0.035);
 }
+
+
+/* ==========================================================================
+   v5.0 三方案全量临床升级版：顶部方案切换栏、低危/T-ALL自适应流程图、低危转中高危、离线智能化验导入与方案速查总览
+   ========================================================================== */
+
+/* 顶部三方案紧凑切换胶囊栏（M1） */
+.proto-switch-wrap {
+  max-width: 560px;
+  margin: 4px auto 0;
+  padding: 0 2px 2px;
+}
+
+.proto-switch-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-grouped);
+  padding: 3px;
+  border-radius: 10px;
+  border: 0.5px solid var(--separator);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.proto-switch-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.proto-pill {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 7.5px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.proto-pill.active {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-weight: 750;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.proto-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.proto-pill-cnt {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 0.5px 4.5px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.proto-pill.active .proto-pill-cnt {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.proto-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 750;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: var(--bg-card);
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+/* 阶段卡片小副标题与低危/T-ALL 390px 竖向流程图（M2、M3） */
+.stage-sub-tag {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.lr-hdmtx-pair {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.flow-optional-box {
+  width: 100%;
+  border: 1px dashed var(--amber);
+  background: rgba(255, 149, 0, 0.045);
+  border-radius: 12px;
+  padding: 7px 8px 8px;
+}
+
+.flow-optional-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+  margin-bottom: 5px;
+  padding: 0 2px;
+  line-height: 1.3;
+}
+
+.lr-upgrade-banner {
+  background: var(--amber-soft);
+  border: 1px solid rgba(255, 149, 0, 0.36);
+  border-radius: var(--radius-lg);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.proto-transition-strip {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--amber-soft);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.tall-diamond {
+  border-color: rgba(175, 82, 222, 0.45);
+  color: var(--purple, #AF52DE);
+  background: rgba(175, 82, 222, 0.08);
+  font-size: 12px;
+  padding: 5px 10px;
+}
+
+.tall-dual-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.04fr);
+  gap: 6px;
+  width: 100%;
+  align-items: start;
+}
+
+.tall-col-etp,
+.tall-col-nonetp {
+  min-width: 0;
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--separator);
+  border-radius: 12px;
+  padding: 6px 5px;
+}
+
+.branch-lane-header.etp {
+  background: rgba(175, 82, 222, 0.14);
+  color: #AF52DE;
+}
+
+.branch-lane-header.nonetp {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tall-d46-banner {
+  margin: 6px 0 5px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 750;
+  text-align: center;
+  line-height: 1.3;
+}
+
+.tall-d46-grid {
+  align-items: stretch;
+}
+
+.arm-tag.hht-tag {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.tall-parallel-sep {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  text-align: center;
+  padding: 3px 0;
+}
+
+.tall-hdmtx-box {
+  background: var(--bg-card);
+  border: 0.5px dashed var(--separator);
+  border-radius: 9px;
+  padding: 5px 4px;
+}
+
+/* R2 一键拨打手机号胶囊 */
+.phone-call-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.phone-call-pill:active {
+  opacity: 0.72;
+}
+
+/* C3 多周期评估节点折叠栏 */
+.other-cycles-eval-wrap {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.other-cycles-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg-grouped);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.other-cycles-toggle:active {
+  opacity: 0.75;
+}
+
+/* L1 & L2 扩充化验芯片、自定义项与离线智能化验导入 */
+.lab-ext-subrow td {
+  border-top: none !important;
+}
+
+.lab-ext-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lab-ext-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: var(--bg-grouped);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lab-ext-chip.is-warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.lab-ext-chip.is-crit {
+  background: var(--red-soft);
+  color: var(--red);
+  font-weight: 750;
+}
+
+.lab-ext-chip.is-custom {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.lab-form-section {
+  background: var(--bg-grouped);
+  border-radius: 10px;
+  padding: 9px 10px 4px;
+  margin-bottom: 10px;
+}
+
+.lab-form-sec-title {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.custom-lab-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.iphone-ocr-tip {
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent-border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.iphone-ocr-tip summary {
+  font-weight: 700;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.iphone-ocr-tip-body {
+  margin-top: 6px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.smart-lab-box {
+  background: var(--bg-grouped);
+  border: 0.5px solid var(--separator);
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.smart-std-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.smart-std-item {
+  background: var(--bg-card);
+  border: 0.5px solid var(--separator);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.smart-std-item.is-warn {
+  border-color: var(--amber);
+}
+
+.smart-std-item.is-crit {
+  border-color: var(--red);
+}
+
+.smart-custom-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 0.5px solid var(--separator);
+  border-radius: 8px;
+  padding: 5px 7px;
+}
+
+/* C1 化疗列标准单量实时自动换算框 */
+.smart-unit-box {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+}
+
+.unit-recalc-preview {
+  background: var(--bg-card);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  color: var(--accent);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+/* R1 方案速查「主体用药与监测总览」样式 */
+.qref-summary-card {
+  background: var(--accent-soft);
+  border: 0.5px solid var(--accent-border);
+  border-radius: 11px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.qref-highlight-list {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 12px;
+  color: var(--text-primary);
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.qref-lane-pills {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 8px;
+  scrollbar-width: none;
+}
+
+.qref-lane-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.chip-filter-btn {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-grouped);
+  color: var(--text-secondary);
+  border: 0.5px solid var(--separator);
+}
+
+.chip-filter-btn.active {
+  background: var(--accent);
+  color: #FFFFFF;
+  border-color: var(--accent);
+}
+
+.qref-stage-card {
+  background: var(--bg-grouped);
+  border: 0.5px solid var(--separator);
+  border-radius: 11px;
+  padding: 10px 11px;
+}
+
+.qref-stage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 7px;
+  margin-bottom: 8px;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.qref-stage-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.qref-stage-sec {
+  margin-bottom: 8px;
+}
+
+.qref-sec-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.qref-drug-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qref-drug-row {
+  background: var(--bg-card);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qref-drug-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  color: var(--text-primary);
+}
+
+.qref-var-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0.5px 5px;
+  border-radius: 4px;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.qref-drug-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+
+.qref-dose-pill {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.qref-cap-pill {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--red);
+  background: var(--red-soft);
+  padding: 0.5px 4px;
+  border-radius: 4px;
+}
+
+.qref-day-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-grouped);
+  padding: 0.5px 5px;
+  border-radius: 4px;
+}
+
+.qref-route-txt {
+  color: var(--text-tertiary);
+}
+
+.qref-ev-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.qref-ev-mrd {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.qref-ev-lp {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.qref-ev-other {
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border: 0.5px solid var(--separator);
+}
